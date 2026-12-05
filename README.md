@@ -143,6 +143,8 @@ line options, hop-plan format, logging and operational details.
 
 ## Dashboard and data
 
+<img width="972" height="835" alt="image" src="https://github.com/user-attachments/assets/c0f8c6b0-9b3d-4c1f-a4ae-8164e21722ac" />
+
 By default, the dashboard listens on TCP port `8080`; the local Telnet feed
 uses port `7300`. Open `http://<raspberry-pi-address>:8080/` from a browser on
 the same trusted LAN.
@@ -175,7 +177,7 @@ receive-only; this program does not key the radio.
 
 ## Performance notes
 
-The IQ acquisition thread feeds a bounded processing queue. Messages such as
+The IQ acquisition thread seldomly feeds a bounded processing queue. Messages such as
 `engine behind` or `IQ block dropped` mean that the processing pipeline did
 not keep up with incoming IQ for that interval. A small isolated count may
 not invalidate an entire session, but repeated growth deserves investigation.
