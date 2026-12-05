@@ -206,3 +206,7 @@ of the original skimmer engine.
 - [Upstream GTK desktop application documentation](docs/UPSTREAM-GTK-README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
+
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![CI](https://github.com/n9sm/skimmer-pi/actions/workflows/build.yml/badge.svg)](https://github.com/n9sm/skimmer-pi/actions)   
+
