@@ -1,0 +1,34 @@
+name: build-and-test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential meson ninja-build pkg-config desktop-file-utils \
+            libgtk-4-dev libadwaita-1-dev libglib2.0-dev \
+            libwebsockets-dev libfftw3-dev libcurl4-openssl-dev \
+            libsoapysdr-dev
+
+      - name: Configure
+        run: meson setup build --buildtype=debugoptimized
+
+      - name: Compile
+        run: meson compile -C build
+
+      - name: Verify headless SoapySDR target
+        run: test -x build/skimmer-soapy
+
+      - name: Run offline tests
+        run: meson test -C build --print-errorlogs

@@ -1,0 +1,44 @@
+# Meson / Ninja build trees
+/build/
+/builddir/
+/build-*/
+/subprojects/*/
+!/subprojects/*.wrap
+/compile_commands.json
+
+# Release / packaging output
+/AppDir/
+/dist/
+/*.AppImage
+/*.deb
+/*.rpm
+
+# Compiler and editor output
+*.o
+*.a
+*.so
+*.swp
+*.swo
+.cache/
+.claude/
+.vscode/
+.idea/
+.DS_Store
+
+# Python tooling
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+
+# Runtime logs, captures and operator history (never commit station data)
+*.log
+*.jsonl
+*.cf32
+*.iq
+*.wav
+skimmer-*.csv
+skimmer-*.adi
+skimmer-*.adif
+history.csv
+decodes.csv

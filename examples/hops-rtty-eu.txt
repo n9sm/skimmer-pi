@@ -1,0 +1,7 @@
+# RTTY monitor windows: RF centre in Hz, dwell in seconds
+3580000 60
+7040000 60
+10140000 45
+14080000 60
+21080000 45
+28080000 45

@@ -1,0 +1,222 @@
+/* pipeline.h — the headless engine assembled end to end.
+ *
+ * TCI client → polyphase channelizer → per-channel CW decoders → callsign
+ * extractors → station tracker → spot feeder. Runs on its own engine thread
+ * (the TCI client's LWS thread only queues IQ blocks). GLib-only — the GTK
+ * app sits on top via callbacks and must marshal them to its main loop
+ * itself (they fire on the engine thread).
+ *
+ * Part of skimmer-for-linux. GPL-3.0-or-later.
+ */
+#ifndef SKIMMER_PIPELINE_H
+#define SKIMMER_PIPELINE_H
+
+#include <glib.h>
+#include "decode.h"
+#include "dup_query.h"
+#include "rbn_feed.h"
+#include "spot_out.h"
+#include "station.h"
+
+G_BEGIN_DECLS
+
+/* Decoded mode: one pipeline decodes ONE mode segment at a time (the CW
+ * Skimmer model — the IQ stream covers a mode subband). The mode picks the
+ * decode backend, the bank geometry (CW: 125 Hz channels; RTTY: 250 Hz
+ * spacing with a wide ±225 Hz passband so both FSK tones of a station
+ * anywhere between channel centres stay in one channel) and the mode string
+ * on stations/spots/dup queries. */
+typedef enum {
+  SKIM_PIPELINE_MODE_CW = 0,
+  SKIM_PIPELINE_MODE_RTTY,
+} SkimPipelineMode;
+
+/* CW decode ENGINE (CW mode only; RTTY has one backend). The classical
+ * v2 Viterbi is the default; v1 is the historical fallback; DeepCW is the
+ * neural Conformer/CTC backend (decode_deepcw.c) that needs ONNX Runtime
+ * and a model file at run time — when either is missing the pipeline
+ * falls back to v2 and says so. Env override for replays and probes:
+ * SKIM_CW_ENGINE=v1|v2|deepcw (SKIM_CW_V1=1 still means v1). */
+typedef enum {
+  SKIM_CW_ENGINE_V2 = 0,
+  SKIM_CW_ENGINE_V1,
+  SKIM_CW_ENGINE_DEEPCW,
+} SkimCwEngine;
+
+typedef struct {
+  const char *server;         /* TCI server: unix:/path, ws://host[:port] or
+                               * host[:port]; NULL/"" = the default order —
+                               * sdr-for-linux's socket, then 127.0.0.1:40001
+                               * (tci_client.h)                              */
+  guint       iq_rate;        /* 48/96/192/384 kHz; 0 = keep device rate     */
+  SkimPipelineMode mode;      /* decoded mode (default CW)                   */
+  SkimCwEngine cw_engine;     /* CW engine (default v2; see SkimCwEngine)    */
+  double      chan_bw_hz;     /* channel spacing (default 125 Hz CW,
+                               * 250 Hz RTTY)                                */
+  double      min_decode_confidence; /* mean decoder confidence spot gate; 0 disables */
+  const char *dict_path;      /* optional MASTER.SCP; NULL = none            */
+  const char *decode_log_path; /* append human-readable decoder text          */
+  const char *diagnostic_log_path; /* JSONL decode/callsign/spot audit; NULL=off */
+
+  /* M6 — RBN telnet feed (borrowed; the app owns it so aggregator sessions
+   * survive TCI reconnects). NULL = no RBN. The feed is ALWAYS CQ-only and
+   * gated at rbn_min_score (0 = default 0.85): stricter than the 0.70 that
+   * puts a label on the local panadapter — the network wants certainty. */
+  SkimRbnFeed *rbn;
+  double       rbn_min_score;
+  guint        rbn_respot_s;  /* 0 = default 600 s; repeat only while heard */
+
+  /* gh#28 bench: the RBN policy WITHOUT the telnet server. When rbn is NULL
+   * and rbn_tap is set, every record the feed would broadcast — same
+   * CQ-only gate, score bar, ham-band check, dedup and rate budget — goes
+   * to rbn_tap instead (on the feeding thread offline). skimmer-replay
+   * writes it out for scoring against the RBN archive. */
+  SkimSpotSink rbn_tap;
+  gpointer     rbn_tap_user;
+} SkimPipelineConfig;
+
+typedef struct _SkimPipeline SkimPipeline;
+
+/* Station/text callbacks fire on the ENGINE thread; state/vfo callbacks may
+ * also fire on the network thread (connection loss, radio retune) or the
+ * caller's thread (start/stop). Marshal accordingly. */
+typedef void (*SkimPipelineStationCb)(const SkimStation *st, gpointer user);
+/* A station left the tracker (TTL, or its frequency was taken over). */
+typedef void (*SkimPipelineStationGoneCb)(const SkimStation *st, gpointer user);
+typedef void (*SkimPipelineTextCb)(double freq_hz, const char *text, gpointer user);
+/* Phase B hybrid pane op (OPEN/SET/CLOSE — APPENDs ride the text cb): the
+ * live over region at freq_hz becomes `text`; its first final_len bytes are
+ * reader-final, the rest live draft. OPEN takes back `erase` bytes of
+ * already-delivered draft first. Display only — never the extractor. */
+typedef void (*SkimPipelineOverCb)(double freq_hz, SkimPaneOpKind kind,
+                                   guint erase, const char *text,
+                                   guint final_len, gpointer user);
+typedef void (*SkimPipelineStateCb)(gboolean connected, const char *detail, gpointer user);
+/* The radio's tuned frequency (vfo:0,0) changed. */
+typedef void (*SkimPipelineVfoCb)(double vfo_hz, gpointer user);
+/* M8 waterfall: one spectrum row of the raw IQ band (spectrum.h — nbins
+ * bytes, fftshifted, byte = dBFS + 200). center_hz is the stream centre the
+ * row was taken at; row index i sits at center_hz + (i − nbins/2) · bin_hz.
+ * Fires only while enabled (display-only work — no FFT for a hidden view). */
+typedef void (*SkimPipelineSpectrumCb)(const guint8 *row, guint nbins,
+                                       double center_hz, double bin_hz,
+                                       gpointer user);
+
+SkimPipeline *skim_pipeline_new(const SkimPipelineConfig *cfg);
+void          skim_pipeline_free(SkimPipeline *p);
+
+/* Runtime update of the publication confidence gate; does not alter decoding. */
+void skim_pipeline_set_min_decode_confidence(SkimPipeline *p, double confidence);
+void skim_pipeline_set_station_cb(SkimPipeline *p, SkimPipelineStationCb cb, gpointer user);
+void skim_pipeline_set_station_gone_cb(SkimPipeline *p, SkimPipelineStationGoneCb cb, gpointer user);
+void skim_pipeline_set_text_cb(SkimPipeline *p, SkimPipelineTextCb cb, gpointer user);
+void skim_pipeline_set_over_cb(SkimPipeline *p, SkimPipelineOverCb cb, gpointer user);
+void skim_pipeline_set_state_cb(SkimPipeline *p, SkimPipelineStateCb cb, gpointer user);
+void skim_pipeline_set_vfo_cb(SkimPipeline *p, SkimPipelineVfoCb cb, gpointer user);
+void skim_pipeline_set_spectrum_cb(SkimPipeline *p, SkimPipelineSpectrumCb cb, gpointer user);
+/* Thread-safe switch for the spectrum tap (default off). */
+void     skim_pipeline_set_spectrum_enabled(SkimPipeline *p, gboolean on);
+gboolean skim_pipeline_spectrum_enabled(const SkimPipeline *p);
+
+/* Connect + start decoding. Blocks for the TCI handshake. */
+gboolean skim_pipeline_start(SkimPipeline *p, GError **error);
+void     skim_pipeline_stop(SkimPipeline *p);
+
+/* Headless live source: no TCI client, but the normal engine thread and
+ * bounded IQ queue are started. A source such as SoapySDR calls feed_live()
+ * from its acquisition thread; the engine drains blocks asynchronously and
+ * applies the same channelizer/decoder/spot pipeline as the TCI source. The
+ * config's RBN feed remains active. */
+gboolean skim_pipeline_start_headless(SkimPipeline *p, GError **error);
+void     skim_pipeline_feed_live(SkimPipeline *p, const float *iq, guint nframes,
+                                 double rate, double center_hz);
+/* Append a source-side event (retune, overflow, source error) to the optional
+ * diagnostic JSONL log. Safe to call from the Soapy acquisition/control thread. */
+void     skim_pipeline_note_source_event(SkimPipeline *p, const char *event,
+                                         double frequency_hz, gint64 value,
+                                         const char *detail);
+
+/* Offline mode (the .cf32 replayer / M3 A/B gate): no TCI, no engine thread —
+ * the caller feeds IQ synchronously and callbacks fire on the caller's
+ * thread. The decode log is stamped with STREAM time (deterministic across
+ * runs). server/iq_rate in the config are ignored. */
+/* The decode engine actually in use ("cw-v2", "cw-v1", "deepcw", "rtty") —
+ * resolved at skim_pipeline_new from the config, the env override and the
+ * DeepCW availability check (About, replay header, logs). */
+const char *skim_pipeline_cw_engine_name(const SkimPipeline *p);
+
+/* The TCI address the live pipeline is connected over ("unix:/path" or
+ * "ws://host:port" — which candidate won); NULL offline or before start.
+ * Owned by the pipeline, valid while it runs. */
+const char *skim_pipeline_tci_endpoint(const SkimPipeline *p);
+
+gboolean skim_pipeline_start_offline(SkimPipeline *p, GError **error);
+void     skim_pipeline_feed(SkimPipeline *p, const float *iq, guint nframes,
+                            double rate, double center_hz);
+/* Offline: `frames` of IQ are missing before the NEXT fed block — a recording
+ * with a hole, the gap gate. Live, the TCI client reports the same from the
+ * TCI 2.1 packet counter (gh#38): stream time advances over the hole and a
+ * hole of 250 ms or more resyncs the decoders like a TX-hold release. */
+void     skim_pipeline_feed_gap(SkimPipeline *p, guint frames);
+
+/* TX hold: TRUE while the operator's own radio
+ * transmits. Live it is driven automatically from the TCI trx/tune
+ * broadcasts (sdr-for-linux ≥ cc470af reports the real keyed state); the
+ * offline harness/gates drive it by hand. While held the pipeline swallows
+ * IQ blocks — every decoder/extractor/squelch time constant freezes instead
+ * of adapting to the self-deafened band — and resumes with a bit-level
+ * resync ~300 ms after release, so the answering station decodes from its
+ * first characters. A ~30 s cap unfreezes a stuck hold. Thread-safe. */
+void skim_pipeline_set_tx_hold(SkimPipeline *p, gboolean tx);
+
+/* The radio's tuned frequency (0 until the first vfo broadcast lands). */
+double skim_pipeline_vfo_hz(const SkimPipeline *p);
+
+/* Tune the radio to freq_hz — only ever on an explicit user action (a no-op
+ * while disconnected). The vfo broadcast confirms the retune. */
+void   skim_pipeline_tune(SkimPipeline *p, double freq_hz);
+
+/* Announce a user's click on a decoded callsign (clicked_on_spot over TCI) —
+ * the server relays it to its other clients so a logger prefills. Explicit
+ * user action only; a no-op while disconnected. */
+void   skim_pipeline_spot_clicked(SkimPipeline *p, const char *call,
+                                  double freq_hz);
+
+/* The logbook's cached dup verdict for call (UNKNOWN when the logbook is
+ * closed or has not answered yet). Never blocks — safe from the GTK thread;
+ * the app tints the decode-pane highlight with it. */
+SkimDupVerdict skim_pipeline_dup_verdict(SkimPipeline *p, const char *call,
+                                         double freq_hz);
+
+/* Spot policy: when TRUE, only stations heard CALLING (CQ/TEST/QRZ context)
+ * reach the spot sinks — S&P answers stay off the panadapter/RBN. The
+ * station list still tracks everything. Runtime-switchable, thread-safe. */
+void   skim_pipeline_set_spot_cq_only(SkimPipeline *p, gboolean cq_only);
+
+/* Snap outgoing spot frequencies (panadapter AND telnet feed) to a grid;
+ * 0/1 = exact. Applies live. */
+void   skim_pipeline_set_spot_round_hz(SkimPipeline *p, guint hz);
+
+/* Is this frequency inside an amateur band (2200 m to 6 m, the widest
+ * allocation any region has, edges inclusive)? The RBN feed refuses every
+ * record outside; the panadapter is not asked. Pure, thread-safe. */
+gboolean skim_pipeline_in_ham_band(double hz);
+
+/* Counters for the status line / gates. */
+guint64 skim_pipeline_frames(const SkimPipeline *p);
+guint64 skim_pipeline_spots(const SkimPipeline *p);
+guint64 skim_pipeline_rbn_spots(const SkimPipeline *p);
+guint   skim_pipeline_stations(const SkimPipeline *p);
+guint64 skim_pipeline_dropped_blocks(const SkimPipeline *p);
+/* IQ gaps (gh#38): blocks that arrived behind a hole, and the frames the
+ * holes added up to — packet-counter losses, truncated blocks and our own
+ * overload drops alike. Totals over the process lifetime. */
+guint64 skim_pipeline_gaps(const SkimPipeline *p);
+guint64 skim_pipeline_gap_frames(const SkimPipeline *p);
+/* The IQ header layout the server echoed (skim_tci_client_stamp_layout);
+ * -2 offline or before start. */
+int     skim_pipeline_tci_stamp_layout(const SkimPipeline *p);
+
+G_END_DECLS
+
+#endif /* SKIMMER_PIPELINE_H */

@@ -1,0 +1,206 @@
+# Skimmer for Linux — SoapySDR headless edition
+
+A Linux CW/RTTY skimmer with a **direct SoapySDR receiver**, a local Telnet
+spot feed and a browser dashboard. It can run unattended on a Raspberry Pi
+without a desktop session.
+
+This repository is a downstream adaptation of
+[OK1BR/skimmer-for-linux](https://github.com/OK1BR/skimmer-for-linux). It
+retains the original GTK4/TCI application and shared C decoding engine, and
+adds a headless SoapySDR input path with receiver monitoring and controls.
+The original project and its author remain credited; see
+[Upstream and licensing](#upstream-and-licensing).
+
+> **Project status:** experimental / field-tested. The headless receiver has
+> been used with a Raspberry Pi 4 and an SDRplay RSP1 through SoapySDR. Other
+> radios and Linux distributions may work, but are not yet claimed as tested.
+
+## Features
+
+- **Direct SDR input:** acquires complex-float IQ from a SoapySDR-compatible
+  receiver without requiring a TCI server or desktop application.
+- **CW and RTTY decoding:** uses the existing shared decoding pipeline. The
+  selected mode is fixed for each process run.
+- **Automatic band hopping:** loads a user-editable frequency/dwell plan and
+  can be enabled or disabled from the dashboard or terminal.
+- **Local Telnet feed:** publishes qualified spots in a CW-Skimmer-compatible
+  format for a logger or cluster client on the local network. It does not
+  upload spots to the Reverse Beacon Network.
+- **Web dashboard:** live station table, per-band colours and activity,
+  decode trend, band/hour heatmap, receiver controls and system monitoring.
+- **Persistent history:** station observations are stored across restarts;
+  CSV and ADIF exports are available. ADIF entries represent heard stations,
+  not confirmed QSOs.
+- **System diagnostics:** CPU, memory, temperature, disk usage, system and
+  process uptime, IQ overflow and dropped-IQ-block counters.
+- **Propagation panel:** solar flux, sunspots, A-index, K-index and X-ray
+  information from an external feed (Internet access required).
+
+The confidence control is a **spot-publication threshold**. It does not
+change decoder DSP or suppress decoded stations from the dashboard's live
+station table. Band hopping requires a hop file; the dashboard cannot invent
+or edit the frequency plan.
+
+## Repository layout
+
+```text
+src/
+  app/                 Original GTK4/TCI desktop application
+  engine/              Shared CW/RTTY decoding and spot pipeline (C)
+  soapy_main.cpp       Headless SoapySDR executable and embedded HTTP dashboard
+vendor/                Vendored DSP/support components and their notices
+examples/               Example CW and RTTY hop plans
+docs/                   Headless, dashboard, architecture and inherited docs
+tools/                  Diagnostic analysis utilities
+data/                   Desktop integration assets for the original GTK app
+.github/workflows/      Build and offline-test CI
+```
+
+The headless HTTP server, dashboard markup and its handlers are currently
+implemented in `src/soapy_main.cpp`. This is a known maintainability item;
+the file has deliberately not been split during this publication-preparation
+pass to avoid changing the working receiver path.
+
+## Hardware and software requirements
+
+### Headless SoapySDR receiver
+
+- Linux, preferably a 64-bit system.
+- A SoapySDR-compatible SDR and its driver/plugin.
+- For an SDRplay RSP1: SDRplay API and the SoapySDRPlay support module must
+  be installed separately from this repository.
+- A C/C++ toolchain, Meson, Ninja and the development libraries listed below.
+
+### Build dependencies (Debian 13 / Raspberry Pi OS)
+
+```bash
+sudo apt update
+sudo apt install -y \
+  build-essential meson ninja-build pkg-config desktop-file-utils \
+  libgtk-4-dev libadwaita-1-dev libglib2.0-dev \
+  libwebsockets-dev libfftw3-dev libcurl4-openssl-dev \
+  libsoapysdr-dev
+```
+
+The SoapySDR executable is added by Meson only when the SoapySDR development
+package is found. If `skimmer-soapy` is not produced, check the Meson
+configuration output for the SoapySDR dependency.
+
+## Build
+
+From the repository root:
+
+```bash
+meson setup build --buildtype=release
+meson compile -C build -j 4
+meson test -C build --print-errorlogs
+```
+
+Check that the headless executable exists:
+
+```bash
+test -x build/skimmer-soapy && echo "skimmer-soapy built successfully"
+```
+
+The original GTK desktop application is also built by the project. Its
+inherited documentation is available in
+[`docs/UPSTREAM-GTK-README.md`](docs/UPSTREAM-GTK-README.md).
+
+## Run the headless skimmer
+
+Example for CW on an SDRplay RSP1, using the included European CW hop plan:
+
+```bash
+./build/skimmer-soapy \
+  --device "driver=sdrplay" \
+  --freq 14050000 \
+  --rate 192000 \
+  --mode cw \
+  --call N0CALL \
+  --port 7300 \
+  --http-port 8080 \
+  --min-confidence 0.85 \
+  --hop-file examples/hops-cw-eu.txt
+```
+
+Replace `N0CALL` with your own callsign. To start on one fixed frequency,
+omit `--hop-file`. For RTTY, use `--mode rtty` and the RTTY hop plan:
+
+```bash
+./build/skimmer-soapy \
+  --device "driver=sdrplay" \
+  --freq 14080000 \
+  --rate 192000 \
+  --mode rtty \
+  --call N0CALL \
+  --port 7300 \
+  --http-port 8080 \
+  --hop-file examples/hops-rtty-eu.txt
+```
+
+See [`docs/HEADLESS-SOAPYSDR.md`](docs/HEADLESS-SOAPYSDR.md) for all command
+line options, hop-plan format, logging and operational details.
+
+## Dashboard and data
+
+By default, the dashboard listens on TCP port `8080`; the local Telnet feed
+uses port `7300`. Open `http://<raspberry-pi-address>:8080/` from a browser on
+the same trusted LAN.
+
+History is stored under:
+
+```text
+~/.local/share/skimmer-for-linux/history.csv
+```
+
+The dashboard provides CSV and ADIF downloads. The history-clear action
+truncates the persistent history file; it cannot be undone. Export important
+data before clearing it.
+
+The dashboard's solar/geomagnetic panel needs Internet access. If the external
+feed is unavailable, the values are shown as unavailable; decoding does not
+depend on this service.
+
+## Network and security warning
+
+**The current dashboard has no authentication and binds to all network
+interfaces (`0.0.0.0`).** It exposes receiver information and state-changing
+controls, including deletion of persistent history. Use it only on a trusted
+private LAN. Do not port-forward it, expose it directly to the Internet, or
+place it on an untrusted network. Restrict access with your network firewall
+or VPN. Authentication and configurable bind-address support are future work.
+
+The Telnet feed is intended for local logging software. The receiver path is
+receive-only; this program does not key the radio.
+
+## Performance notes
+
+The IQ acquisition thread feeds a bounded processing queue. Messages such as
+`engine behind` or `IQ block dropped` mean that the processing pipeline did
+not keep up with incoming IQ for that interval. A small isolated count may
+not invalidate an entire session, but repeated growth deserves investigation.
+The dashboard exposes the dropped-block counter to help correlate it with
+CPU load, temperature and receiver activity. Do not assume that a long run is
+loss-free solely because the process remains running.
+
+## Upstream and licensing
+
+This work is derived from
+[OK1BR/skimmer-for-linux](https://github.com/OK1BR/skimmer-for-linux),
+created by Richard Fakenberg (OK1BR). The upstream GTK application, shared
+engine and vendored components retain their respective notices and licenses.
+
+The project is distributed under **GNU GPL-3.0-or-later**; see
+[`LICENSE`](LICENSE) and the vendor-specific notices in the `vendor/`
+directories. Keep the upstream attribution and license notices when copying,
+modifying or redistributing the code. This repository does not claim authorship
+of the original skimmer engine.
+
+## Documentation
+
+- [Headless SoapySDR operation](docs/HEADLESS-SOAPYSDR.md)
+- [Dashboard, history and exports](docs/SOAPY-DASHBOARD.md)
+- [Architecture and known limitations](docs/ARCHITECTURE.md)
+- [Upstream GTK desktop application documentation](docs/UPSTREAM-GTK-README.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)

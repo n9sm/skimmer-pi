@@ -1,0 +1,8 @@
+# CW monitor windows: RF centre in Hz, dwell in seconds
+1820000 60
+3560000 60
+7030000 60
+10120000 45
+14050000 60
+21050000 45
+28050000 45
