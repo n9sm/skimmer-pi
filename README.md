@@ -13,7 +13,7 @@ adds a headless SoapySDR input path with receiver monitoring and controls.
 The original project and its author remain credited; see
 [Upstream and licensing](#upstream-and-licensing).
 
-> **Project status:** experimental / field-tested. The headless receiver has
+> **Project status:** field-tested. The headless receiver has
 > been used with a Raspberry Pi 4 and an SDRplay RSP1 through SoapySDR. Other
 > radios and Linux distributions may work, but are not yet claimed as tested.
 
