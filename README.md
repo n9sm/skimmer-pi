@@ -1,8 +1,10 @@
-# Skimmer for Linux — SoapySDR headless edition
+# Skimmer Pi — SoapySDR headless edition
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/n9sm/skimmer-pi/actions/workflows/build.yml/badge.svg)](https://github.com/n9sm/skimmer-pi/actions)   
 
-<img width="1536" height="1024" alt="Badge Skimmer Pi_ Radio SDR Neon" src="https://github.com/user-attachments/assets/e957ee99-911f-437f-b33d-0d2b0583b684" />
+<p align="center">
+<img width="280" height="187" alt="Badge Skimmer Pi_ Radio SDR Neon" src="https://github.com/user-attachments/assets/e957ee99-911f-437f-b33d-0d2b0583b684" />
+</p>
 
 A Linux CW/RTTY skimmer with a **direct SoapySDR receiver**, a local Telnet
 spot feed and a browser dashboard. It can run unattended on a Raspberry Pi
