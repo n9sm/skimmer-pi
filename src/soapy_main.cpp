@@ -515,7 +515,15 @@ void history_load(MonitorState &state) {
   if (state.history_path.empty()) return;
   const std::string today = utc_date(std::time(nullptr));
   state.daily_heatmap_date = today;
+  // Bump this when the dashboard-matched renderer changes. On the first
+  // startup after an upgrade, regenerate existing dated JPGs from the CSV.
+  const std::string renderer_marker = state.heatmap_archive_dir + "/renderer-version";
+  std::ifstream marker_in(renderer_marker);
+  std::string renderer_version;
+  std::getline(marker_in, renderer_version);
+  const bool refresh_archives = renderer_version != "2";
   std::map<std::string, HeatmapDay> missing_days;
+  bool archive_writes_ok = true;
   std::ifstream in(state.history_path);
   std::string line;
   std::getline(in, line); // header
@@ -540,15 +548,22 @@ void history_load(MonitorState &state) {
     else if (day < today) {
       const std::string archive = heatmap_archive_path(state, day);
       std::error_code ec;
-      if (!std::filesystem::exists(archive, ec) && !ec)
+      if (refresh_archives || (!std::filesystem::exists(archive, ec) && !ec))
         heatmap_add_daily(missing_days[day], r);
     }
   }
   for (const auto &entry : missing_days) {
     const std::string path = heatmap_archive_path(state, entry.first);
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec) && !ec)
-      write_heatmap_jpeg(path, entry.first, entry.second);
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) { archive_writes_ok = false; continue; }
+    if ((refresh_archives || !exists) &&
+        !write_heatmap_jpeg(path, entry.first, entry.second))
+      archive_writes_ok = false;
+  }
+  if (refresh_archives && archive_writes_ok) {
+    std::ofstream marker_out(renderer_marker, std::ios::trunc);
+    if (marker_out) marker_out << "2\n";
   }
 }
 
