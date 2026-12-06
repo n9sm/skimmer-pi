@@ -45,6 +45,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <curl/curl.h>
+#include <cairo.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#include <limits>
 
 extern "C" {
 #include "engine/pipeline.h"
@@ -93,6 +96,8 @@ struct HistoryRecord {
   unsigned reports = 0;
 };
 
+using HeatmapDay = std::array<std::array<unsigned, 24>, 12>;
+
 struct SolarSnapshot {
   bool available = false;
   double solar_flux = 0.0;
@@ -113,6 +118,12 @@ struct MonitorState {
   std::map<std::string, SkimStation> stations;
   std::deque<HistoryRecord> history;
   std::map<std::string, unsigned> persisted_reports;
+  std::map<std::string, std::array<unsigned, 24>> heatmap_counts;
+  std::array<long long, 24> heatmap_hours{};
+  HeatmapDay daily_heatmap{};
+  std::string daily_heatmap_date;
+  std::deque<std::pair<std::string, HeatmapDay>> pending_heatmap_archives;
+  std::string heatmap_archive_dir;
   std::string history_path;
   std::mutex history_mutex;
   SolarSnapshot solar;
@@ -305,8 +316,161 @@ std::string csv_field(const std::string &v) {
   return out + "\"";
 }
 
+
+const std::array<const char *, 12> &heatmap_band_names() {
+  static const std::array<const char *, 12> names{{
+    "160m", "80m", "60m", "40m", "30m", "20m",
+    "17m", "15m", "12m", "10m", "6m", "Other"
+  }};
+  return names;
+}
+
+std::string utc_date(std::time_t timestamp) {
+  std::tm tm{};
+  gmtime_r(&timestamp, &tm);
+  char value[11]{};
+  std::strftime(value, sizeof(value), "%Y-%m-%d", &tm);
+  return value;
+}
+
+size_t heatmap_band_index(double freq_hz) {
+  const std::string band = band_for(freq_hz);
+  const auto &names = heatmap_band_names();
+  for (size_t i = 0; i < names.size(); ++i)
+    if (band == names[i]) return i;
+  return names.size() - 1;
+}
+
+void heatmap_add_daily(HeatmapDay &day, const HistoryRecord &r) {
+  const size_t band = heatmap_band_index(r.freq_hz);
+  const size_t hour = static_cast<size_t>((r.timestamp / 3600) % 24);
+  if (day[band][hour] < std::numeric_limits<unsigned>::max()) ++day[band][hour];
+}
+
+void heatmap_add_live(MonitorState &state, const HistoryRecord &r) {
+  const long long hour = static_cast<long long>(r.timestamp / 3600);
+  const long long current_hour = static_cast<long long>(std::time(nullptr) / 3600);
+  if (hour < current_hour - 23 || hour > current_hour) return;
+  const size_t slot = static_cast<size_t>((hour % 24 + 24) % 24);
+  if (state.heatmap_hours[slot] != hour) {
+    for (auto &entry : state.heatmap_counts) entry.second[slot] = 0;
+    state.heatmap_hours[slot] = hour;
+  }
+  const std::string band = band_for(r.freq_hz);
+  auto it = state.heatmap_counts.find(band);
+  if (it == state.heatmap_counts.end())
+    it = state.heatmap_counts.emplace(band, std::array<unsigned, 24>{}).first;
+  if (it->second[slot] < std::numeric_limits<unsigned>::max()) ++it->second[slot];
+}
+
+std::string heatmap_archive_path(const MonitorState &state, const std::string &date) {
+  return state.heatmap_archive_dir + "/heatmap-" + date + ".jpg";
+}
+
+bool heatmap_day_has_data(const HeatmapDay &day) {
+  for (const auto &band : day)
+    for (unsigned value : band) if (value) return true;
+  return false;
+}
+
+bool write_heatmap_jpeg(const std::string &path, const std::string &date,
+                        const HeatmapDay &counts) {
+  constexpr int width = 1340, height = 620;
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
+  if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surface);
+    return false;
+  }
+  cairo_t *cr = cairo_create(surface);
+  cairo_set_source_rgb(cr, 0.05, 0.075, 0.105);
+  cairo_paint(cr);
+  unsigned maximum = 0;
+  for (const auto &band : counts)
+    for (unsigned value : band) maximum = std::max(maximum, value);
+
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+  cairo_set_source_rgb(cr, 0.91, 0.94, 0.98);
+  cairo_set_font_size(cr, 25);
+  cairo_move_to(cr, 42, 48);
+  cairo_show_text(cr, "SKIMMER PI - DAILY ACTIVITY HEATMAP");
+  cairo_set_font_size(cr, 17);
+  cairo_set_source_rgb(cr, 0.62, 0.72, 0.82);
+  cairo_move_to(cr, 42, 79);
+  const std::string subtitle = date + " UTC  |  Spots by band and hour";
+  cairo_show_text(cr, subtitle.c_str());
+
+  constexpr int left = 145, top = 145, cell_w = 43, cell_h = 27, gap_x = 6, gap_y = 9;
+  cairo_set_font_size(cr, 13);
+  for (int h = 0; h < 24; ++h) {
+    char label[3]{};
+    std::snprintf(label, sizeof(label), "%02d", h);
+    cairo_set_source_rgb(cr, 0.65, 0.73, 0.82);
+    cairo_move_to(cr, left + h * (cell_w + gap_x) + 10, top - 17);
+    cairo_show_text(cr, label);
+  }
+  const auto &names = heatmap_band_names();
+  for (size_t b = 0; b < names.size(); ++b) {
+    const int y = top + static_cast<int>(b) * (cell_h + gap_y);
+    cairo_set_source_rgb(cr, 0.82, 0.88, 0.94);
+    cairo_set_font_size(cr, 15);
+    cairo_move_to(cr, 42, y + 19);
+    cairo_show_text(cr, names[b]);
+    for (int h = 0; h < 24; ++h) {
+      const unsigned value = counts[b][h];
+      const double t = maximum ? std::log1p(static_cast<double>(value)) /
+                                     std::log1p(static_cast<double>(maximum)) : 0.0;
+      const double red = 0.12 + 0.82 * t;
+      const double green = 0.22 + 0.30 * (1.0 - std::fabs(2.0 * t - 1.0));
+      const double blue = 0.38 + 0.45 * (1.0 - t);
+      const int x = left + h * (cell_w + gap_x);
+      cairo_set_source_rgb(cr, red, green, blue);
+      cairo_rectangle(cr, x, y, cell_w, cell_h);
+      cairo_fill(cr);
+      if (value) {
+        char number[16]{};
+        std::snprintf(number, sizeof(number), "%u", value);
+        cairo_set_font_size(cr, 11);
+        cairo_set_source_rgb(cr, 0.04, 0.06, 0.08);
+        cairo_move_to(cr, x + 5, y + 18);
+        cairo_show_text(cr, number);
+      }
+    }
+  }
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+
+  GdkPixbuf *pixbuf = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, width, height);
+  if (!pixbuf) { cairo_surface_destroy(surface); return false; }
+  const unsigned char *src = cairo_image_surface_get_data(surface);
+  const int stride = cairo_image_surface_get_stride(surface);
+  unsigned char *dst = gdk_pixbuf_get_pixels(pixbuf);
+  const int dst_stride = gdk_pixbuf_get_rowstride(pixbuf);
+  for (int y = 0; y < height; ++y) {
+    const uint32_t *in = reinterpret_cast<const uint32_t *>(src + y * stride);
+    unsigned char *out = dst + y * dst_stride;
+    for (int x = 0; x < width; ++x) {
+      out[x * 3] = static_cast<unsigned char>((in[x] >> 16) & 0xff);
+      out[x * 3 + 1] = static_cast<unsigned char>((in[x] >> 8) & 0xff);
+      out[x * 3 + 2] = static_cast<unsigned char>(in[x] & 0xff);
+    }
+  }
+  GError *error = nullptr;
+  const gboolean saved = gdk_pixbuf_save(pixbuf, path.c_str(), "jpeg", &error,
+                                          "quality", "88", nullptr);
+  if (!saved && error) {
+    std::cerr << "Heatmap archive " << path << ": " << error->message << "\n";
+    g_error_free(error);
+  }
+  g_object_unref(pixbuf);
+  cairo_surface_destroy(surface);
+  return saved != FALSE;
+}
+
 void history_load(MonitorState &state) {
   if (state.history_path.empty()) return;
+  const std::string today = utc_date(std::time(nullptr));
+  state.daily_heatmap_date = today;
+  std::map<std::string, HeatmapDay> missing_days;
   std::ifstream in(state.history_path);
   std::string line;
   std::getline(in, line); // header
@@ -316,8 +480,8 @@ void history_load(MonitorState &state) {
     char comma;
     if (!(row >> r.timestamp >> comma)) continue;
     auto read_quoted = [&](std::string &v) {
-      char c; if (!row.get(c) || c != '\"') return false;
-      while (row.get(c)) { if (c == '\"') { if (row.peek() == '\"') { row.get(c); v += '\"'; } else break; } else v += c; }
+      char c; if (!row.get(c) || c != '"') return false;
+      while (row.get(c)) { if (c == '"') { if (row.peek() == '"') { row.get(c); v += '"'; } else break; } else v += c; }
       return true;
     };
     if (!read_quoted(r.call) || !(row >> comma) || !read_quoted(r.mode)) continue;
@@ -325,6 +489,21 @@ void history_load(MonitorState &state) {
     r.cq = cq != 0;
     state.history.push_back(r);
     if (state.history.size() > 20000) state.history.pop_front();
+    heatmap_add_live(state, r);
+    const std::string day = utc_date(r.timestamp);
+    if (day == today) heatmap_add_daily(state.daily_heatmap, r);
+    else if (day < today) {
+      const std::string archive = heatmap_archive_path(state, day);
+      std::error_code ec;
+      if (!std::filesystem::exists(archive, ec) && !ec)
+        heatmap_add_daily(missing_days[day], r);
+    }
+  }
+  for (const auto &entry : missing_days) {
+    const std::string path = heatmap_archive_path(state, entry.first);
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) && !ec)
+      write_heatmap_jpeg(path, entry.first, entry.second);
   }
 }
 
@@ -340,6 +519,16 @@ void history_append(MonitorState &state, const SkimStation &station) {
     std::lock_guard<std::mutex> lock(state.history_mutex);
     state.history.push_back(r);
     while (state.history.size() > 20000) state.history.pop_front();
+    heatmap_add_live(state, r);
+    const std::string day = utc_date(r.timestamp);
+    if (state.daily_heatmap_date.empty()) state.daily_heatmap_date = day;
+    if (day > state.daily_heatmap_date) {
+      if (heatmap_day_has_data(state.daily_heatmap))
+        state.pending_heatmap_archives.emplace_back(state.daily_heatmap_date, state.daily_heatmap);
+      state.daily_heatmap = HeatmapDay{};
+      state.daily_heatmap_date = day;
+    }
+    if (day == state.daily_heatmap_date) heatmap_add_daily(state.daily_heatmap, r);
     std::ofstream out(state.history_path, std::ios::app);
     if (out) out << r.timestamp << ',' << csv_field(r.call) << ',' << csv_field(r.mode)
       << ',' << std::fixed << std::setprecision(1) << r.freq_hz << ',' << r.speed
@@ -491,15 +680,18 @@ class MonitorServer {
     running_.store(true);
     thread_ = std::thread(&MonitorServer::serve, this);
     solar_thread_ = std::thread(&MonitorServer::solar_worker, this);
+    heatmap_thread_ = std::thread(&MonitorServer::heatmap_worker, this);
     return true;
   }
   void stop() {
     running_.store(false);
     solar_cv_.notify_all();
+    heatmap_cv_.notify_all();
     const int fd = fd_.exchange(-1);
     if (fd >= 0) { ::shutdown(fd, SHUT_RDWR); ::close(fd); }
     if (thread_.joinable()) thread_.join();
     if (solar_thread_.joinable()) solar_thread_.join();
+    if (heatmap_thread_.joinable()) heatmap_thread_.join();
   }
   unsigned port() const { return port_; }
  private:
@@ -528,6 +720,40 @@ class MonitorServer {
     char *end=nullptr; const double n=std::strtod(value.c_str(),&end);
     return end && *end=='\0' && std::isfinite(n) ? n : 0.0;
   }
+  void heatmap_worker() {
+    while (running_.load()) {
+      const std::string today = utc_date(std::time(nullptr));
+      std::string archive_date;
+      HeatmapDay archive_counts{};
+      bool have_archive = false;
+      {
+        std::lock_guard<std::mutex> lock(state_.history_mutex);
+        if (state_.daily_heatmap_date.empty()) state_.daily_heatmap_date = today;
+        else if (today > state_.daily_heatmap_date) {
+          if (heatmap_day_has_data(state_.daily_heatmap))
+            state_.pending_heatmap_archives.emplace_back(state_.daily_heatmap_date, state_.daily_heatmap);
+          state_.daily_heatmap = HeatmapDay{};
+          state_.daily_heatmap_date = today;
+        }
+        if (!state_.pending_heatmap_archives.empty()) {
+          archive_date = state_.pending_heatmap_archives.front().first;
+          archive_counts = state_.pending_heatmap_archives.front().second;
+          state_.pending_heatmap_archives.pop_front();
+          have_archive = true;
+        }
+      }
+      if (have_archive) {
+        const std::string path = heatmap_archive_path(state_, archive_date);
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec) && !ec)
+          write_heatmap_jpeg(path, archive_date, archive_counts);
+      }
+      std::unique_lock<std::mutex> wait_lock(heatmap_wait_mutex_);
+      heatmap_cv_.wait_for(wait_lock, std::chrono::minutes(1),
+                           [this] { return !running_.load(); });
+    }
+  }
+
   void solar_worker() {
     curl_global_init(CURL_GLOBAL_DEFAULT);
     while(running_.load()) {
@@ -593,13 +819,10 @@ class MonitorServer {
     out << "},\"history_count\":";
     { std::lock_guard<std::mutex> hlock(state_.history_mutex);
       out<<state_.history.size();
-      std::map<std::string,std::array<unsigned,24>> heat;
       std::map<std::string,HistoryRecord> unique;
-      const std::time_t now=std::time(nullptr); const long long hour_now=now/3600;
+      const long long hour_now=static_cast<long long>(std::time(nullptr)/3600);
       for(const auto &r:state_.history){
         const std::string band=band_for(r.freq_hz);
-        const long long hr=r.timestamp/3600;
-        if(hr>=hour_now-23 && hr<=hour_now){const int h=static_cast<int>((hr%24+24)%24);auto it=heat.find(band);if(it==heat.end())it=heat.emplace(band,std::array<unsigned,24>{}).first;it->second[h]++;}
         unique[r.call+"|"+band+"|"+r.mode]=r;
       }
       std::vector<HistoryRecord> display; display.reserve(unique.size());
@@ -608,7 +831,19 @@ class MonitorServer {
       if(display.size()>100) display.resize(100);
       out<<",\"history_unique_count\":"<<unique.size()<<",\"history\":["; first=true;
       for(const auto &r:display){if(!first)out<<',';first=false;out<<"{\"timestamp\":"<<r.timestamp<<",\"call\":\""<<json_escape(r.call)<<"\",\"freq_hz\":"<<r.freq_hz<<",\"band\":\""<<band_for(r.freq_hz)<<"\",\"mode\":\""<<json_escape(r.mode)<<"\",\"speed\":"<<r.speed<<",\"snr_db\":"<<r.snr_db<<'}';}
-      out<<"],\"heatmap\":{"; first=true; for(const auto &b:heat){if(!first)out<<',';first=false;out<<'\"'<<b.first<<"\":[";for(int h=0;h<24;++h){if(h)out<<',';out<<b.second[h];}out<<']';}out<<"}";
+      out<<"],\"heatmap\":{"; first=true;
+      for(const auto &b:state_.heatmap_counts){
+        if(!first)out<<','; first=false;
+        out<<'\"'<<b.first<<"\\":[";
+        for(int h=0;h<24;++h){
+          if(h)out<<',';
+          const long long stamp=state_.heatmap_hours[static_cast<size_t>(h)];
+          const unsigned value=(stamp>=hour_now-23 && stamp<=hour_now)?b.second[static_cast<size_t>(h)]:0;
+          out<<value;
+        }
+        out<<']';
+      }
+      out<<"}";
     }
     out << ",\"decode_trend_by_band\":{";
     { std::lock_guard<std::mutex> trend_lock(state_.trend_mutex); bool trend_first=true;
@@ -677,6 +912,12 @@ class MonitorServer {
     out.close();
     if(!out) return false;
     state_.history.clear();
+    state_.heatmap_counts.clear();
+    state_.heatmap_hours.fill(0);
+    state_.daily_heatmap = HeatmapDay{};
+    state_.daily_heatmap_date = utc_date(std::time(nullptr));
+    // Keep queued end-of-day snapshots and JPG files: Clear history never
+    // deletes the archive.
     return true;
   }
 
@@ -756,6 +997,9 @@ class MonitorServer {
   std::atomic<int> fd_{-1};
   std::thread thread_;
   std::thread solar_thread_;
+  std::thread heatmap_thread_;
+  std::mutex heatmap_wait_mutex_;
+  std::condition_variable heatmap_cv_;
   std::mutex solar_wait_mutex_;
   std::condition_variable solar_cv_;
   unsigned port_ = 0;
@@ -802,9 +1046,12 @@ int main(int argc, char **argv) {
   monitor_state.min_confidence = opt.min_confidence;
   const char *data_dir = g_get_user_data_dir();
   monitor_state.history_path = std::string(data_dir) + "/skimmer-for-linux/history.csv";
+  monitor_state.heatmap_archive_dir = std::string(data_dir) + "/skimmer-for-linux/heatmap-archive";
   std::error_code fs_error;
   std::filesystem::create_directories(std::filesystem::path(monitor_state.history_path).parent_path(), fs_error);
   if (fs_error) std::cerr << "History directory unavailable: " << fs_error.message() << "\n";
+  std::filesystem::create_directories(monitor_state.heatmap_archive_dir, fs_error);
+  if (fs_error) std::cerr << "Heatmap archive directory unavailable: " << fs_error.message() << "\n";
   if (!std::filesystem::exists(monitor_state.history_path)) {
     std::ofstream init(monitor_state.history_path);
     if (init) init << "timestamp,call,mode,freq_hz,speed,snr_db,score,cq,reports\n";
