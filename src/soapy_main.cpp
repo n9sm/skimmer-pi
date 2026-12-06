@@ -834,7 +834,7 @@ class MonitorServer {
       out<<"],\"heatmap\":{"; first=true;
       for(const auto &b:state_.heatmap_counts){
         if(!first)out<<','; first=false;
-        out<<'\"'<<b.first<<"\\":[";
+        out<<'\"'<<b.first<<"\":[";
         for(int h=0;h<24;++h){
           if(h)out<<',';
           const long long stamp=state_.heatmap_hours[static_cast<size_t>(h)];
