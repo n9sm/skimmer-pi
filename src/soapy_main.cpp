@@ -470,7 +470,6 @@ void history_load(MonitorState &state) {
   if (state.history_path.empty()) return;
   const std::string today = utc_date(std::time(nullptr));
   state.daily_heatmap_date = today;
-  std::map<std::string, HeatmapDay> missing_days;
   std::ifstream in(state.history_path);
   std::string line;
   std::getline(in, line); // header
@@ -490,20 +489,7 @@ void history_load(MonitorState &state) {
     state.history.push_back(r);
     if (state.history.size() > 20000) state.history.pop_front();
     heatmap_add_live(state, r);
-    const std::string day = utc_date(r.timestamp);
-    if (day == today) heatmap_add_daily(state.daily_heatmap, r);
-    else if (day < today) {
-      const std::string archive = heatmap_archive_path(state, day);
-      std::error_code ec;
-      if (!std::filesystem::exists(archive, ec) && !ec)
-        heatmap_add_daily(missing_days[day], r);
-    }
-  }
-  for (const auto &entry : missing_days) {
-    const std::string path = heatmap_archive_path(state, entry.first);
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec) && !ec)
-      write_heatmap_jpeg(path, entry.first, entry.second);
+    if (utc_date(r.timestamp) == today) heatmap_add_daily(state.daily_heatmap, r);
   }
 }
 
