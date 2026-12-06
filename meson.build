@@ -29,6 +29,8 @@ fftw3f_dep  = dependency('fftw3f')            # M2: channelizer FFT (float)
 fftw3_dep   = dependency('fftw3')             # WDSP fir.c min-phase path (double)
 threads_dep = dependency('threads')
 curl_dep  = dependency('libcurl', version : '>=7.85')  # app: MASTER.SCP updater
+cairo_dep = dependency('cairo')
+pixbuf_dep = dependency('gdk-pixbuf-2.0')
 
 # Optional direct SDR source. The main application and the TCI engine remain
 # C-only; when a C++ compiler and SoapySDR development package are present,
@@ -81,7 +83,7 @@ if cpp_available
     executable('skimmer-soapy',
       ['src/soapy_main.cpp'],
       include_directories : include_directories('src'),
-      dependencies : engine_deps + [soapy_dep, threads_dep, curl_dep],
+      dependencies : engine_deps + [soapy_dep, threads_dep, curl_dep, cairo_dep, pixbuf_dep],
       link_with : engine_lib,
       override_options : ['cpp_std=c++17'],
       install : true,
