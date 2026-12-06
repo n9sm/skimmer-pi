@@ -738,15 +738,20 @@ class MonitorServer {
         if (!state_.pending_heatmap_archives.empty()) {
           archive_date = state_.pending_heatmap_archives.front().first;
           archive_counts = state_.pending_heatmap_archives.front().second;
-          state_.pending_heatmap_archives.pop_front();
           have_archive = true;
         }
       }
       if (have_archive) {
         const std::string path = heatmap_archive_path(state_, archive_date);
         std::error_code ec;
-        if (!std::filesystem::exists(path, ec) && !ec)
-          write_heatmap_jpeg(path, archive_date, archive_counts);
+        const bool exists = std::filesystem::exists(path, ec);
+        const bool saved = !ec && (exists || write_heatmap_jpeg(path, archive_date, archive_counts));
+        if (saved) {
+          std::lock_guard<std::mutex> lock(state_.history_mutex);
+          if (!state_.pending_heatmap_archives.empty() &&
+              state_.pending_heatmap_archives.front().first == archive_date)
+            state_.pending_heatmap_archives.pop_front();
+        }
       }
       std::unique_lock<std::mutex> wait_lock(heatmap_wait_mutex_);
       heatmap_cv_.wait_for(wait_lock, std::chrono::minutes(1),
