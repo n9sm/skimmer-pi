@@ -375,67 +375,112 @@ bool heatmap_day_has_data(const HeatmapDay &day) {
 
 bool write_heatmap_jpeg(const std::string &path, const std::string &date,
                         const HeatmapDay &counts) {
-  constexpr int width = 1340, height = 620;
+  // Mirror the dashboard's #heatmap table: same dark section, band palette,
+  // per-band opacity scaling, 24 UTC columns and the same compact typography.
+  constexpr int width = 1450, height = 590;
+  constexpr double bg_r = 13.0 / 255.0, bg_g = 19.0 / 255.0, bg_b = 27.0 / 255.0;
+  constexpr double panel_r = 21.0 / 255.0, panel_g = 31.0 / 255.0, panel_b = 43.0 / 255.0;
+  constexpr double border_r = 38.0 / 255.0, border_g = 54.0 / 255.0, border_b = 72.0 / 255.0;
+  struct BandStyle { const char *name; const char *hex; size_t index; };
+  const std::array<BandStyle, 12> styles{{
+    {"160m", "#b59cff", 0}, {"80m", "#72a7ff", 1},
+    {"60m", "#55d6d0", 2}, {"40m", "#69d391", 3},
+    {"30m", "#b5d86b", 4}, {"20m", "#e5d36b", 5},
+    {"17m", "#f0ad62", 6}, {"15m", "#f07878", 7},
+    {"12m", "#ed8ac8", 8}, {"10m", "#d18aff", 9},
+    {"6m", "#a7a5ff", 10}, {"Other", "#9aa8b8", 11}
+  }};
+  std::vector<BandStyle> visible;
+  for (const auto &style : styles) {
+    bool active = false;
+    for (unsigned v : counts[style.index]) if (v) { active = true; break; }
+    if (active) visible.push_back(style);
+  }
+  std::sort(visible.begin(), visible.end(), [](const BandStyle &a, const BandStyle &b) {
+    return std::string(a.name) < std::string(b.name);
+  });
+
   cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
   if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
     cairo_surface_destroy(surface);
     return false;
   }
   cairo_t *cr = cairo_create(surface);
-  cairo_set_source_rgb(cr, 0.05, 0.075, 0.105);
+  cairo_set_source_rgb(cr, bg_r, bg_g, bg_b);
   cairo_paint(cr);
-  unsigned maximum = 0;
-  for (const auto &band : counts)
-    for (unsigned value : band) maximum = std::max(maximum, value);
 
-  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-  cairo_set_source_rgb(cr, 0.91, 0.94, 0.98);
-  cairo_set_font_size(cr, 25);
-  cairo_move_to(cr, 42, 48);
-  cairo_show_text(cr, "SKIMMER PI - DAILY ACTIVITY HEATMAP");
-  cairo_set_font_size(cr, 17);
-  cairo_set_source_rgb(cr, 0.62, 0.72, 0.82);
-  cairo_move_to(cr, 42, 79);
-  const std::string subtitle = date + " UTC  |  Spots by band and hour";
+  // Dashboard section card.
+  cairo_set_source_rgb(cr, panel_r, panel_g, panel_b);
+  cairo_rectangle(cr, 16, 16, width - 32, height - 32);
+  cairo_fill_preserve(cr);
+  cairo_set_source_rgb(cr, border_r, border_g, border_b);
+  cairo_set_line_width(cr, 1);
+  cairo_stroke(cr);
+
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+  cairo_set_source_rgb(cr, 232.0 / 255.0, 238.0 / 255.0, 246.0 / 255.0);
+  cairo_set_font_size(cr, 20);
+  cairo_move_to(cr, 36, 54);
+  cairo_show_text(cr, "Activity heatmap · band × UTC hour");
+
+  cairo_set_source_rgb(cr, 145.0 / 255.0, 161.0 / 255.0, 180.0 / 255.0);
+  cairo_set_font_size(cr, 12);
+  const std::string subtitle = "Snapshot " + date + " · 23:59 UTC";
+  cairo_move_to(cr, 36, 78);
   cairo_show_text(cr, subtitle.c_str());
 
-  constexpr int left = 145, top = 145, cell_w = 43, cell_h = 27, gap_x = 6, gap_y = 9;
-  cairo_set_font_size(cr, 13);
+  constexpr double left = 30, table_top = 96, band_width = 92;
+  constexpr double row_height = 34, table_width = width - 60;
+  const double hour_width = (table_width - band_width) / 24.0;
+  cairo_set_font_size(cr, 11);
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+
+  // Column headings, styled like the dashboard's table header.
+  cairo_set_source_rgb(cr, 145.0 / 255.0, 161.0 / 255.0, 180.0 / 255.0);
+  cairo_move_to(cr, left + 9, table_top + 22);
+  cairo_show_text(cr, "BAND");
   for (int h = 0; h < 24; ++h) {
     char label[3]{};
     std::snprintf(label, sizeof(label), "%02d", h);
-    cairo_set_source_rgb(cr, 0.65, 0.73, 0.82);
-    cairo_move_to(cr, left + h * (cell_w + gap_x) + 10, top - 17);
+    cairo_move_to(cr, left + band_width + h * hour_width + 9, table_top + 22);
     cairo_show_text(cr, label);
   }
-  const auto &names = heatmap_band_names();
-  for (size_t b = 0; b < names.size(); ++b) {
-    const int y = top + static_cast<int>(b) * (cell_h + gap_y);
-    cairo_set_source_rgb(cr, 0.82, 0.88, 0.94);
-    cairo_set_font_size(cr, 15);
-    cairo_move_to(cr, 42, y + 19);
-    cairo_show_text(cr, names[b]);
+  cairo_set_source_rgb(cr, border_r, border_g, border_b);
+  cairo_set_line_width(cr, 1);
+  cairo_move_to(cr, left, table_top + row_height);
+  cairo_line_to(cr, left + table_width, table_top + row_height);
+  cairo_stroke(cr);
+
+  for (size_t row = 0; row < visible.size(); ++row) {
+    const auto &style = visible[row];
+    const double y = table_top + row_height * (row + 1);
+    unsigned maximum = 1;
+    for (unsigned v : counts[style.index]) maximum = std::max(maximum, v);
+    const unsigned rv = static_cast<unsigned>(std::stoul(std::string(style.hex + 1, 2), nullptr, 16));
+    const unsigned gv = static_cast<unsigned>(std::stoul(std::string(style.hex + 3, 2), nullptr, 16));
+    const unsigned bv = static_cast<unsigned>(std::stoul(std::string(style.hex + 5, 2), nullptr, 16));
+
+    cairo_set_source_rgb(cr, rv / 255.0, gv / 255.0, bv / 255.0);
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 13);
+    cairo_move_to(cr, left + 9, y + 22);
+    cairo_show_text(cr, style.name);
+
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     for (int h = 0; h < 24; ++h) {
-      const unsigned value = counts[b][h];
-      const double t = maximum ? std::log1p(static_cast<double>(value)) /
-                                     std::log1p(static_cast<double>(maximum)) : 0.0;
-      const double red = 0.12 + 0.82 * t;
-      const double green = 0.22 + 0.30 * (1.0 - std::fabs(2.0 * t - 1.0));
-      const double blue = 0.38 + 0.45 * (1.0 - t);
-      const int x = left + h * (cell_w + gap_x);
-      cairo_set_source_rgb(cr, red, green, blue);
-      cairo_rectangle(cr, x, y, cell_w, cell_h);
+      const double opacity = 0.08 + 0.82 * static_cast<double>(counts[style.index][h]) /
+                                       static_cast<double>(maximum);
+      cairo_set_source_rgba(cr, rv / 255.0, gv / 255.0, bv / 255.0, opacity);
+      cairo_rectangle(cr, left + band_width + h * hour_width + 1, y + 1,
+                      hour_width - 2, row_height - 2);
       cairo_fill(cr);
-      if (value) {
-        char number[16]{};
-        std::snprintf(number, sizeof(number), "%u", value);
-        cairo_set_font_size(cr, 11);
-        cairo_set_source_rgb(cr, 0.04, 0.06, 0.08);
-        cairo_move_to(cr, x + 5, y + 18);
-        cairo_show_text(cr, number);
-      }
     }
+    cairo_set_source_rgb(cr, border_r, border_g, border_b);
+    cairo_move_to(cr, left, y + row_height);
+    cairo_line_to(cr, left + table_width, y + row_height);
+    cairo_stroke(cr);
   }
+
   cairo_destroy(cr);
   cairo_surface_flush(surface);
 
@@ -456,7 +501,7 @@ bool write_heatmap_jpeg(const std::string &path, const std::string &date,
   }
   GError *error = nullptr;
   const gboolean saved = gdk_pixbuf_save(pixbuf, path.c_str(), "jpeg", &error,
-                                          "quality", "88", nullptr);
+                                          "quality", "92", nullptr);
   if (!saved && error) {
     std::cerr << "Heatmap archive " << path << ": " << error->message << "\n";
     g_error_free(error);
