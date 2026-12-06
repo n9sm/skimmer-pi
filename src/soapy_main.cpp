@@ -730,8 +730,7 @@ class MonitorServer {
         std::lock_guard<std::mutex> lock(state_.history_mutex);
         if (state_.daily_heatmap_date.empty()) state_.daily_heatmap_date = today;
         else if (today > state_.daily_heatmap_date) {
-          if (heatmap_day_has_data(state_.daily_heatmap))
-            state_.pending_heatmap_archives.emplace_back(state_.daily_heatmap_date, state_.daily_heatmap);
+          state_.pending_heatmap_archives.emplace_back(state_.daily_heatmap_date, state_.daily_heatmap);
           state_.daily_heatmap = HeatmapDay{};
           state_.daily_heatmap_date = today;
         }
