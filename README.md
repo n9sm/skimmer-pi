@@ -160,6 +160,11 @@ History is stored under:
 ```text
 ~/.local/share/skimmer-for-linux/history.csv
 ```
+Heatmaps .jpg files are saved at 00.00UTC each day and stored in:
+
+```text
+~/.local/share/skimmer-for-linux/heatmap-archive/
+```
 
 The dashboard provides CSV and ADIF downloads. The history-clear action
 truncates the persistent history file; it cannot be undone. Export important
