@@ -134,10 +134,10 @@ class Frontend {
 class Bridge {
  public:
   Bridge(std::string binary, std::string callsign, std::string grid,
-         std::string output_path, bool directory)
+         std::string output_path, bool directory, bool pskreporter)
       : binary_(std::move(binary)), callsign_(std::move(callsign)),
         grid_(std::move(grid)), output_path_(std::move(output_path)),
-        directory_(directory) {}
+        directory_(directory), pskreporter_(pskreporter) {}
 
   ~Bridge() { stop(); }
   Bridge(const Bridge &) = delete;
@@ -225,6 +225,7 @@ class Bridge {
       args.push_back("--rx-grid");
       args.push_back(grid_);
     }
+    if (pskreporter_) args.push_back("--pskreporter");
     if (directory_) {
       args.push_back("--directory-url");
       args.push_back("https://ohfd.org");
@@ -375,6 +376,7 @@ class Bridge {
 
   std::string binary_, callsign_, grid_, output_path_;
   bool directory_;
+  bool pskreporter_;
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Block> queue_;
