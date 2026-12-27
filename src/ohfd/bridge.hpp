@@ -270,6 +270,7 @@ class Bridge {
     std::unique_ptr<Frontend> frontend;
     double active_dial = 0.0;
     double active_rate = 0.0;
+    double active_center = 0.0;
 
     while (true) {
       Block block;
@@ -293,12 +294,14 @@ class Bridge {
         frontend.reset();
         active_dial = 0.0;
         active_rate = 0.0;
+        active_center = 0.0;
         continue;
       }
       if (block.iq.empty()) continue;
 
       if (std::fabs(block.dial_hz - active_dial) > 0.5 ||
-          std::fabs(block.sample_rate - active_rate) > 0.5) {
+          std::fabs(block.sample_rate - active_rate) > 0.5 ||
+          std::fabs(block.center_hz - active_center) > 0.5) {
         stop_decoder();
         try {
           const double offset_hz = block.dial_hz + 2600.0 - block.center_hz;
@@ -306,6 +309,7 @@ class Bridge {
             std::cerr << "[OHFD] target channel is outside current IQ passband\\n";
             active_dial = 0.0;
             active_rate = 0.0;
+            active_center = 0.0;
             continue;
           }
           frontend.reset(new Frontend(block.sample_rate, offset_hz));
@@ -313,10 +317,12 @@ class Bridge {
           std::cerr << "[OHFD] frontend: " << e.what() << "\\n";
           active_dial = 0.0;
           active_rate = 0.0;
+          active_center = 0.0;
           continue;
         }
         active_dial = block.dial_hz;
         active_rate = block.sample_rate;
+        active_center = block.center_hz;
         if (!start_decoder(active_dial)) {
           active_dial = 0.0;
           continue;
@@ -340,6 +346,7 @@ class Bridge {
             frontend.reset();
             active_dial = 0.0;
             active_rate = 0.0;
+            active_center = 0.0;
             break;
           }
         }
