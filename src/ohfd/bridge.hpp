@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <fcntl.h>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -224,6 +225,8 @@ class Bridge {
     posix_spawn_file_actions_t actions;
     ::posix_spawn_file_actions_init(&actions);
     ::posix_spawn_file_actions_adddup2(&actions, pipefd[0], STDIN_FILENO);
+    // Decoder JSONL is intentionally not mixed into the skimmer console output.
+    ::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
     ::posix_spawn_file_actions_addclose(&actions, pipefd[0]);
     ::posix_spawn_file_actions_addclose(&actions, pipefd[1]);
     const int rc = ::posix_spawnp(&decoder_pid_, argv[0], &actions, nullptr,
