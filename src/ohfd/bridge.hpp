@@ -79,8 +79,8 @@ class FirDecimator {
 
 class Frontend {
  public:
-  explicit Frontend(double input_rate)
-      : input_rate_(input_rate),
+  explicit Frontend(double input_rate, double offset_hz)
+      : input_rate_(input_rate), offset_hz_(offset_hz),
         stage1_(static_cast<unsigned>(std::llround(input_rate / 8000.0)),
                 input_rate, 1450.0, 513),
         stage2_(10, 8000.0, 260.0, 201) {
@@ -92,8 +92,7 @@ class Frontend {
     std::vector<float> out;
     out.reserve((frames / 240 + 2) * 2);
     constexpr double two_pi = 6.2831853071795864769;
-    constexpr double offset_hz = 2600.0;
-    const double step = -two_pi * offset_hz / input_rate_;
+    const double step = -two_pi * offset_hz_ / input_rate_;
 
     for (size_t i = 0; i < frames; ++i) {
       const double c = std::cos(phase_);
@@ -116,6 +115,7 @@ class Frontend {
 
  private:
   double input_rate_;
+  double offset_hz_;
   FirDecimator stage1_, stage2_;
   double phase_ = 0.0;
 };
@@ -139,11 +139,12 @@ class Bridge {
     thread_ = std::thread(&Bridge::worker, this);
   }
 
-  void feed(const float *iq, size_t frames, double dial_hz, double sample_rate) {
+  void feed(const float *iq, size_t frames, double dial_hz, double center_hz, double sample_rate) {
     if (!iq || frames == 0) return;
     Block block;
     block.dial_hz = dial_hz;
     block.sample_rate = sample_rate;
+    block.center_hz = center_hz;
     block.iq.assign(iq, iq + frames * 2);
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -185,6 +186,7 @@ class Bridge {
     std::vector<float> iq;
     double dial_hz = 0.0;
     double sample_rate = 0.0;
+    double center_hz = 0.0;
   };
 
   static std::string frequency_arg(double hz) {
@@ -296,7 +298,14 @@ class Bridge {
           std::fabs(block.sample_rate - active_rate) > 0.5) {
         stop_decoder();
         try {
-          frontend.reset(new Frontend(block.sample_rate));
+          const double offset_hz = block.dial_hz + 2600.0 - block.center_hz;
+          if (std::fabs(offset_hz) + 1500.0 >= block.sample_rate / 2.0) {
+            std::cerr << "[OHFD] target channel is outside current IQ passband\\n";
+            active_dial = 0.0;
+            active_rate = 0.0;
+            continue;
+          }
+          frontend.reset(new Frontend(block.sample_rate, offset_hz));
         } catch (const std::exception &e) {
           std::cerr << "[OHFD] frontend: " << e.what() << "\\n";
           active_dial = 0.0;
