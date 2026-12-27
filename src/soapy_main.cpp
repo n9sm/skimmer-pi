@@ -79,6 +79,7 @@ struct Options {
   std::string hop_file;
   std::string ohfd_binary;
   std::string ohfd_grid;
+  double ohfd_dial_hz = 0.0; // 0 follows the current SDR centre as USB dial
   bool ohfd_directory = false;
   double frequency = 14050000.0;
   double rate = 192000.0;
@@ -209,6 +210,7 @@ bool parse_options(int argc, char **argv, Options &o) {
     else if (a == "--ohfd") o.ohfd_binary = "ohfd-decode";
     else if (a == "--ohfd-binary") { const char *v = value("--ohfd-binary"); if (!v) return false; o.ohfd_binary = v; }
     else if (a == "--ohfd-grid") { const char *v = value("--ohfd-grid"); if (!v) return false; o.ohfd_grid = v; }
+    else if (a == "--ohfd-dial") { const char *v = value("--ohfd-dial"); if (!v || !parse_double(v, o.ohfd_dial_hz) || o.ohfd_dial_hz <= 0.0) return false; }
     else if (a == "--ohfd-directory") o.ohfd_directory = true;
     else if (a == "--device") { const char *v = value("--device"); if (!v) return false; o.device = v; }
     else if (a == "--call") { const char *v = value("--call"); if (!v) return false; o.call = v; }
@@ -1350,7 +1352,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < n; ++i) iq[2 * i + 1] = -iq[2 * i + 1];
       }
       skim_pipeline_feed_live(pipeline, iq.data(), static_cast<guint>(n), actual_rate, opt.frequency);
-      if (ohfd) ohfd->feed(iq.data(), static_cast<size_t>(n), opt.frequency, actual_rate);
+      if (ohfd) ohfd->feed(iq.data(), static_cast<size_t>(n),\n                           opt.ohfd_dial_hz > 0.0 ? opt.ohfd_dial_hz : opt.frequency,\n                           opt.frequency, actual_rate);
       monitor_state.iq_samples.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
       if (hopping) {
         const double remain = std::chrono::duration<double>(next_hop_at - std::chrono::steady_clock::now()).count();
