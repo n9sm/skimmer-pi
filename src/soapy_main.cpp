@@ -79,6 +79,7 @@ struct Options {
   std::string hop_file;
   std::string ohfd_binary;
   std::string ohfd_grid;
+  std::string ohfd_log;
   double ohfd_dial_hz = 0.0; // 0 follows the current SDR centre as USB dial
   bool ohfd_directory = false;
   double frequency = 14050000.0;
@@ -215,6 +216,7 @@ bool parse_options(int argc, char **argv, Options &o) {
     else if (a == "--ohfd") o.ohfd_binary = "ohfd-decode";
     else if (a == "--ohfd-binary") { const char *v = value("--ohfd-binary"); if (!v) return false; o.ohfd_binary = v; }
     else if (a == "--ohfd-grid") { const char *v = value("--ohfd-grid"); if (!v) return false; o.ohfd_grid = v; }
+    else if (a == "--ohfd-log") { const char *v = value("--ohfd-log"); if (!v) return false; o.ohfd_log = v; }
     else if (a == "--ohfd-dial") { const char *v = value("--ohfd-dial"); if (!v || !parse_double(v, o.ohfd_dial_hz) || o.ohfd_dial_hz <= 0.0) return false; }
     else if (a == "--ohfd-directory") o.ohfd_directory = true;
     else if (a == "--device") { const char *v = value("--device"); if (!v) return false; o.device = v; }
@@ -1173,7 +1175,8 @@ int main(int argc, char **argv) {
     stream_active = true;
     if (!opt.ohfd_binary.empty()) {
       ohfd.reset(new skim_ohfd::Bridge(opt.ohfd_binary, opt.call,
-                                       opt.ohfd_grid, opt.ohfd_directory));
+                                       opt.ohfd_grid, opt.ohfd_log,
+                                       opt.ohfd_directory));
       ohfd->start();
       std::cout << "OHFD side-channel: enabled (shared SDR IQ, 800 Hz CF32)\\n";
     }
