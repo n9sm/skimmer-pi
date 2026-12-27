@@ -18,6 +18,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <memory>
+#include <stdexcept>
 
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -75,15 +77,22 @@ class FirDecimator {
 
 class Frontend {
  public:
-  Frontend() : stage1_(24, 192000.0, 1450.0, 513),
-               stage2_(10, 8000.0, 260.0, 201) {}
+  explicit Frontend(double input_rate)
+      : input_rate_(input_rate),
+        stage1_(static_cast<unsigned>(std::llround(input_rate / 8000.0)),
+                input_rate, 1450.0, 513),
+        stage2_(10, 8000.0, 260.0, 201) {
+    if (std::fabs(input_rate / 8000.0 -
+                  std::round(input_rate / 8000.0)) > 1e-6)
+      throw std::runtime_error("OHFD frontend requires an IQ rate divisible by 8000 Hz");
+  }
 
   std::vector<float> process(const float *iq, size_t frames) {
     std::vector<float> out;
     out.reserve((frames / 240 + 2) * 2);
     constexpr double two_pi = 6.2831853071795864769;
     constexpr double offset = 2600.0;
-    const double step = -two_pi * offset / 192000.0;
+    const double step = -two_pi * offset / input_rate_;
     for (size_t i = 0; i < frames; ++i) {
       const double c = std::cos(phase_);
       const double s = std::sin(phase_);
@@ -103,6 +112,7 @@ class Frontend {
   }
 
  private:
+  double input_rate_;
   FirDecimator stage1_, stage2_;
   double phase_ = 0.0;
 };
@@ -125,9 +135,10 @@ class Bridge {
     thread_ = std::thread(&Bridge::worker, this);
   }
 
-  void feed(const float *iq, size_t frames, double dial_hz) {
+  void feed(const float *iq, size_t frames, double dial_hz, double sample_rate) {
     Block b;
     b.dial_hz = dial_hz;
+    b.sample_rate = sample_rate;
     b.iq.assign(iq, iq + frames * 2);
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -159,7 +170,7 @@ class Bridge {
   }
 
  private:
-  struct Block { std::vector<float> iq; double dial_hz = 0.0; };
+  struct Block { std::vector<float> iq; double dial_hz = 0.0; double sample_rate = 192000.0; };
 
   static std::string frequency_arg(double hz) {
     std::ostringstream s;
