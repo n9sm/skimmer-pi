@@ -118,6 +118,7 @@ class Frontend {
         out.push_back(i2);
       }
     }
+    phase_ = std::atan2(osc_s, osc_c);
     return out;
   }
 
