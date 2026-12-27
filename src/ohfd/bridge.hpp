@@ -94,14 +94,21 @@ class Frontend {
     out.reserve((frames / 240 + 2) * 2);
     constexpr double two_pi = 6.2831853071795864769;
     const double step = -two_pi * offset_hz_ / input_rate_;
+    const double step_c = std::cos(step);
+    const double step_s = std::sin(step);
+    double osc_c = std::cos(phase_);
+    double osc_s = std::sin(phase_);
 
     for (size_t i = 0; i < frames; ++i) {
-      const double c = std::cos(phase_);
-      const double s = std::sin(phase_);
-      const float re = static_cast<float>(iq[2 * i] * c - iq[2 * i + 1] * s);
-      const float im = static_cast<float>(iq[2 * i] * s + iq[2 * i + 1] * c);
-      phase_ += step;
-      if (phase_ < -two_pi || phase_ > two_pi) phase_ = std::remainder(phase_, two_pi);
+      const float re = static_cast<float>(iq[2 * i] * osc_c - iq[2 * i + 1] * osc_s);
+      const float im = static_cast<float>(iq[2 * i] * osc_s + iq[2 * i + 1] * osc_c);
+      const double next_c = osc_c * step_c - osc_s * step_s;
+      osc_s = osc_s * step_c + osc_c * step_s;
+      osc_c = next_c;
+      if ((i & 4095u) == 4095u) {
+        const double norm = std::hypot(osc_c, osc_s);
+        if (norm > 0.0) { osc_c /= norm; osc_s /= norm; }
+      }
 
       float r1 = 0.0f, i1 = 0.0f;
       if (!stage1_.push(re, im, r1, i1)) continue;
