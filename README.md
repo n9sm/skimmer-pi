@@ -72,7 +72,7 @@ pass to avoid changing the working receiver path.
 
 ### Headless SoapySDR receiver
 
-- Linux, preferably a 64-bit system.
+- Linux, preferably a 64-bit system (works on Raspberry Pi 4).
 - A SoapySDR-compatible SDR and its driver/plugin.
 - For an SDRplay RSP1: SDRplay API and the SoapySDRPlay support module must
   be installed separately from this repository.
