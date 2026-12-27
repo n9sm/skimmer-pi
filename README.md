@@ -39,6 +39,7 @@ The original project and its author remain credited; see
   not confirmed QSOs.
 - **System diagnostics:** CPU, memory, temperature, disk usage, system and
   process uptime, IQ overflow and dropped-IQ-block counters.
+- **OHFD receive-side reporting:** optional OHFD decoder integration with independent opt-in reporting to ohfd.org and PSKReporter.
 - **Propagation panel:** solar flux, sunspots, A-index, K-index and X-ray
   information from an external feed (Internet access required).
 
