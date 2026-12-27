@@ -213,7 +213,7 @@ class Bridge {
   bool start_decoder(double dial_hz) {
     int pipefd[2];
     if (::pipe(pipefd) != 0) {
-      std::cerr << "[OHFD] pipe failed: " << std::strerror(errno) << "\\n";
+      std::cerr << "[OHFD] pipe failed: " << std::strerror(errno) << "\n";
       return false;
     }
 
@@ -251,11 +251,11 @@ class Bridge {
     if (rc != 0) {
       ::close(pipefd[1]);
       decoder_pid_ = -1;
-      std::cerr << "[OHFD] cannot start " << binary_ << ": " << std::strerror(rc) << "\\n";
+      std::cerr << "[OHFD] cannot start " << binary_ << ": " << std::strerror(rc) << "\n";
       return false;
     }
     decoder_fd_ = pipefd[1];
-    std::cerr << "[OHFD] decoder started at dial " << frequency_arg(dial_hz) << " Hz\\n";
+    std::cerr << "[OHFD] decoder started at dial " << frequency_arg(dial_hz) << " Hz\n";
     return true;
   }
 
@@ -320,7 +320,7 @@ class Bridge {
         try {
           const double offset_hz = block.dial_hz + 2600.0 - block.center_hz;
           if (std::fabs(offset_hz) + 1500.0 >= block.sample_rate / 2.0) {
-            std::cerr << "[OHFD] target channel is outside current IQ passband\\n";
+            std::cerr << "[OHFD] target channel is outside current IQ passband\n";
             active_dial = block.dial_hz;
             active_rate = block.sample_rate;
             active_center = block.center_hz;
@@ -329,7 +329,7 @@ class Bridge {
           }
           frontend.reset(new Frontend(block.sample_rate, offset_hz));
         } catch (const std::exception &e) {
-          std::cerr << "[OHFD] frontend: " << e.what() << "\\n";
+          std::cerr << "[OHFD] frontend: " << e.what() << "\n";
           active_dial = block.dial_hz;
           active_rate = block.sample_rate;
           active_center = block.center_hz;
