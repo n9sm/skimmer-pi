@@ -207,6 +207,7 @@ of the original skimmer engine.
 ## Documentation
 
 - [Headless SoapySDR operation](docs/HEADLESS-SOAPYSDR.md)
+- [OHFD shared-receiver operation](docs/OHFD-SHARED-RECEIVER.md)
 - [Dashboard, history and exports](docs/SOAPY-DASHBOARD.md)
 - [Architecture and known limitations](docs/ARCHITECTURE.md)
 - [Upstream GTK desktop application documentation](docs/UPSTREAM-GTK-README.md)
