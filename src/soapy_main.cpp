@@ -1187,6 +1187,8 @@ int main(int argc, char **argv) {
                                        opt.ohfd_directory, opt.ohfd_pskreporter));
       ohfd->start();
       std::cout << "OHFD side-channel: enabled (shared SDR IQ, 800 Hz CF32)\n";
+      if (opt.ohfd_pskreporter)
+        std::cout << "OHFD PSKReporter: enabled (IPFIX/UDP, report.pskreporter.info:4739)\n";
     }
 
     GError *gerr = nullptr;
