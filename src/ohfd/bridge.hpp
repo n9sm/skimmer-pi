@@ -23,6 +23,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <signal.h>
+#include <spawn.h>
+
+extern char **environ;
 
 namespace skim_ohfd {
 
@@ -169,128 +172,43 @@ class Bridge {
   bool start_decoder(double dial_hz) {
     int p[2];
     if (::pipe(p) != 0) {
-      std::cerr << "[OHFD] pipe failed: " << std::strerror(errno) << "\n";
+      std::cerr << "[OHFD] pipe failed: " << std::strerror(errno) << "\\n";
       return false;
     }
-    const pid_t pid = ::fork();
-    if (pid < 0) {
-      ::close(p[0]); ::close(p[1]);
-      std::cerr << "[OHFD] fork failed: " << std::strerror(errno) << "\n";
-      return false;
+    std::vector<std::string> args{
+      binary_, "--rate", "800", "--format", "cf32",
+      "--dial", frequency_arg(dial_hz), "--rx-call", callsign_
+    };
+    if (!grid_.empty()) {
+      args.push_back("--rx-grid");
+      args.push_back(grid_);
     }
-    if (pid == 0) {
-      ::dup2(p[0], STDIN_FILENO);
-      ::close(p[0]); ::close(p[1]);
-      std::vector<std::string> args{
-        binary_, "--rate", "800", "--format", "cf32",
-        "--dial", frequency_arg(dial_hz), "--rx-call", callsign_
-      };
-      if (!grid_.empty()) {
-        args.push_back("--rx-grid");
-        args.push_back(grid_);
-      }
-      if (directory_) {
-        args.push_back("--directory-url");
-        args.push_back("https://ohfd.org");
-      }
-      std::vector<char *> argv;
-      for (auto &a : args) argv.push_back(a.data());
-      argv.push_back(nullptr);
-      ::execvp(argv[0], argv.data());
-      std::fprintf(stderr, "[OHFD] cannot execute %s: %s\n",
-                   binary_.c_str(), std::strerror(errno));
-      _exit(127);
+    if (directory_) {
+      args.push_back("--directory-url");
+      args.push_back("https://ohfd.org");
     }
+    std::vector<char *> argv;
+    for (auto &arg : args) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, p[0], STDIN_FILENO);
+    posix_spawn_file_actions_addclose(&actions, p[0]);
+    posix_spawn_file_actions_addclose(&actions, p[1]);
+    const int rc = ::posix_spawnp(&decoder_pid_, argv[0], &actions, nullptr,
+                                  argv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
     ::close(p[0]);
+    if (rc != 0) {
+      ::close(p[1]);
+      decoder_pid_ = -1;
+      std::cerr << "[OHFD] cannot start " << binary_ << ": "
+                << std::strerror(rc) << "\\n";
+      return false;
+    }
     decoder_fd_ = p[1];
-    decoder_pid_ = pid;
-    std::cerr << "[OHFD] decoder started at dial " << frequency_arg(dial_hz) << " Hz\n";
+    std::cerr << "[OHFD] decoder started at dial " << frequency_arg(dial_hz) << " Hz\\n";
     return true;
   }
 
-  void stop_decoder() {
-    if (decoder_fd_ >= 0) {
-      ::close(decoder_fd_);
-      decoder_fd_ = -1;
-    }
-    if (decoder_pid_ > 0) {
-      int status = 0;
-      for (int i = 0; i < 20; ++i) {
-        const pid_t r = ::waitpid(decoder_pid_, &status, WNOHANG);
-        if (r == decoder_pid_ || (r < 0 && errno == ECHILD)) {
-          decoder_pid_ = -1;
-          return;
-        }
-        ::usleep(50000);
-      }
-      ::kill(decoder_pid_, SIGTERM);
-      ::waitpid(decoder_pid_, &status, 0);
-      decoder_pid_ = -1;
-    }
-  }
-
-  void worker() {
-    Frontend frontend;
-    double active_dial = 0.0;
-    while (true) {
-      Block block;
-      bool restart = false;
-      {
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_.wait(lock, [&] { return stopping_ || gap_ || !queue_.empty(); });
-        if (stopping_) break;
-        if (gap_) {
-          gap_ = false;
-          queue_.clear();
-          restart = true;
-        } else if (!queue_.empty()) {
-          block = std::move(queue_.front());
-          queue_.pop_front();
-        }
-      }
-      if (restart) {
-        stop_decoder();
-        frontend = Frontend();
-        active_dial = 0.0;
-        continue;
-      }
-      if (block.iq.empty()) continue;
-      if (std::fabs(block.dial_hz - active_dial) > 0.5) {
-        stop_decoder();
-        frontend = Frontend();
-        active_dial = block.dial_hz;
-        if (!start_decoder(active_dial)) continue;
-      }
-      auto baseband = frontend.process(block.iq.data(), block.iq.size() / 2);
-      if (decoder_fd_ >= 0 && !baseband.empty()) {
-        const char *ptr = reinterpret_cast<const char *>(baseband.data());
-        size_t left = baseband.size() * sizeof(float);
-        while (left) {
-          const ssize_t n = ::write(decoder_fd_, ptr, left);
-          if (n > 0) { ptr += n; left -= static_cast<size_t>(n); }
-          else if (n < 0 && errno == EINTR) continue;
-          else {
-            stop_decoder();
-            active_dial = 0.0;
-            break;
-          }
-        }
-      }
-    }
-    stop_decoder();
-  }
-
-  std::string binary_, callsign_, grid_;
-  bool directory_;
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  std::deque<Block> queue_;
-  bool stopping_ = false;
-  bool gap_ = false;
-  std::thread thread_;
-  int decoder_fd_ = -1;
-  pid_t decoder_pid_ = -1;
-  std::atomic<uint64_t> dropped_{0};
-};
-
-}  // namespace skim_ohfd
