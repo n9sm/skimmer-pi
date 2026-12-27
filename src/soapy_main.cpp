@@ -1352,7 +1352,9 @@ int main(int argc, char **argv) {
         for (int i = 0; i < n; ++i) iq[2 * i + 1] = -iq[2 * i + 1];
       }
       skim_pipeline_feed_live(pipeline, iq.data(), static_cast<guint>(n), actual_rate, opt.frequency);
-      if (ohfd) ohfd->feed(iq.data(), static_cast<size_t>(n),\n                           opt.ohfd_dial_hz > 0.0 ? opt.ohfd_dial_hz : opt.frequency,\n                           opt.frequency, actual_rate);
+      if (ohfd) ohfd->feed(iq.data(), static_cast<size_t>(n),
+                           opt.ohfd_dial_hz > 0.0 ? opt.ohfd_dial_hz : opt.frequency,
+                           opt.frequency, actual_rate);
       monitor_state.iq_samples.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
       if (hopping) {
         const double remain = std::chrono::duration<double>(next_hop_at - std::chrono::steady_clock::now()).count();
