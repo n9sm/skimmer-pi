@@ -82,6 +82,7 @@ struct Options {
   std::string ohfd_log;
   double ohfd_dial_hz = 0.0; // 0 follows the current SDR centre as USB dial
   bool ohfd_directory = false;
+  bool ohfd_pskreporter = false;
   double frequency = 14050000.0;
   double rate = 192000.0;
   double gain = -1.0;                 // -1 = driver automatic gain
@@ -192,6 +193,7 @@ void usage(const char *argv0) {
       << "  --ohfd-log FILE     Append OHFD decoder JSONL records to FILE\n"
       << "  --ohfd-dial HZ      OHFD USB dial; default follows SDR centre/hops\n"
       << "  --ohfd-directory   Opt in to reporting at https://ohfd.org\n"
+      << "  --ohfd-pskreporter Opt in to reporting OHFD spots to PSKReporter\n"
       << "  --list            List SoapySDR devices and exit\n"
       << "  --help            Show this help\n\n"
       << "Examples:\n"
@@ -220,6 +222,7 @@ bool parse_options(int argc, char **argv, Options &o) {
     else if (a == "--ohfd-log") { const char *v = value("--ohfd-log"); if (!v) return false; o.ohfd_log = v; }
     else if (a == "--ohfd-dial") { const char *v = value("--ohfd-dial"); if (!v || !parse_double(v, o.ohfd_dial_hz) || o.ohfd_dial_hz <= 0.0) return false; }
     else if (a == "--ohfd-directory") o.ohfd_directory = true;
+    else if (a == "--ohfd-pskreporter") o.ohfd_pskreporter = true;
     else if (a == "--device") { const char *v = value("--device"); if (!v) return false; o.device = v; }
     else if (a == "--call") { const char *v = value("--call"); if (!v) return false; o.call = v; }
     else if (a == "--log") { const char *v = value("--log"); if (!v) return false; o.log = v; }
@@ -236,7 +239,11 @@ bool parse_options(int argc, char **argv, Options &o) {
     else if (a == "--min-confidence") { const char *v = value("--min-confidence"); if (!v || !parse_double(v, o.min_confidence)) return false; }
     else { std::cerr << "Unknown option: " << a << "\n"; return false; }
   }
-  if (o.ohfd_directory && o.ohfd_binary.empty()) o.ohfd_binary = "ohfd-decode";
+  if ((o.ohfd_directory || o.ohfd_pskreporter) && o.ohfd_binary.empty()) o.ohfd_binary = "ohfd-decode";
+  if (o.ohfd_pskreporter && (o.ohfd_grid.empty() || o.call == "N0CALL" || o.call == "n0call")) {
+    std::cerr << "--ohfd-pskreporter requires a real --call and --ohfd-grid locator\\n";
+    return false;
+  }
   if (o.call.empty() || o.call.size() > 15 || o.frequency <= 0.0 ||
       o.min_confidence < 0.0 || o.min_confidence > 1.0) {
     std::cerr << "Invalid callsign, frequency or --min-confidence (expected 0..1)\n";
@@ -1177,7 +1184,7 @@ int main(int argc, char **argv) {
     if (!opt.ohfd_binary.empty()) {
       ohfd.reset(new skim_ohfd::Bridge(opt.ohfd_binary, opt.call,
                                        opt.ohfd_grid, opt.ohfd_log,
-                                       opt.ohfd_directory));
+                                       opt.ohfd_directory, opt.ohfd_pskreporter));
       ohfd->start();
       std::cout << "OHFD side-channel: enabled (shared SDR IQ, 800 Hz CF32)\n";
     }
