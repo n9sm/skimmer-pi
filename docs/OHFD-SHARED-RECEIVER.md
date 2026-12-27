@@ -54,6 +54,24 @@ Public OHFD directory reporting is deliberately opt-in:
 Without `--ohfd-directory`, the decoder does not send directory heartbeats
 or spots. The receiver callsign comes from the existing `--call` option.
 
+## PSKReporter
+
+PSKReporter forwarding is a separate opt-in and uses the IPFIX/UDP client
+built into current `ohfd-decode` releases. Enable it with:
+
+```sh
+--ohfd --call IZ3NVR --ohfd-grid JN65EP --ohfd-pskreporter
+```
+
+The bridge passes `--dial`, `--rx-call`, and `--rx-grid` to the decoder; the
+reported RF frequency therefore follows the configured OHFD dial (including
+hops when `--ohfd-dial` is omitted). The decoder sends OHFD spots with their
+`OHFD30`, `OHFD60`, or `OHFD120` mode to `report.pskreporter.info:4739`.
+This requires an `ohfd-decode` build whose CLI supports `--pskreporter`;
+older binaries will reject the option at startup. PSKReporter and OHFD
+Directory reporting can be enabled independently or together. Both are off
+unless their respective flags are supplied.
+
 ## Hopping and coexistence
 
 - CW/RTTY remains the original Skimmer Pi decoder and keeps its existing
