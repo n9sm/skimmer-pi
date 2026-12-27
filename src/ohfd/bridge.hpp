@@ -129,6 +129,7 @@ class Bridge {
   Bridge &operator=(const Bridge &) = delete;
 
   void start() {
+    ::signal(SIGPIPE, SIG_IGN);
     std::lock_guard<std::mutex> lock(mutex_);
     if (thread_.joinable()) return;
     stopping_ = false;
@@ -223,3 +224,110 @@ class Bridge {
     return true;
   }
 
+
+  void stop_decoder() {
+    if (decoder_fd_ >= 0) {
+      ::close(decoder_fd_);
+      decoder_fd_ = -1;
+    }
+    if (decoder_pid_ > 0) {
+      int status = 0;
+      for (int i = 0; i < 20; ++i) {
+        const pid_t result = ::waitpid(decoder_pid_, &status, WNOHANG);
+        if (result == decoder_pid_ || (result < 0 && errno == ECHILD)) {
+          decoder_pid_ = -1;
+          return;
+        }
+        ::usleep(50000);
+      }
+      ::kill(decoder_pid_, SIGTERM);
+      ::waitpid(decoder_pid_, &status, 0);
+      decoder_pid_ = -1;
+    }
+  }
+
+  void worker() {
+    std::unique_ptr<Frontend> frontend;
+    double active_dial = 0.0;
+    double active_rate = 0.0;
+    while (true) {
+      Block block;
+      bool reset = false;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait(lock, [&] { return stopping_ || gap_ || !queue_.empty(); });
+        if (stopping_) break;
+        if (gap_) {
+          gap_ = false;
+          queue_.clear();
+          reset = true;
+        } else if (!queue_.empty()) {
+          block = std::move(queue_.front());
+          queue_.pop_front();
+        }
+      }
+      if (reset) {
+        stop_decoder();
+        frontend.reset();
+        active_dial = 0.0;
+        active_rate = 0.0;
+        continue;
+      }
+      if (block.iq.empty()) continue;
+      if (std::fabs(block.dial_hz - active_dial) > 0.5 ||
+          std::fabs(block.sample_rate - active_rate) > 0.5) {
+        stop_decoder();
+        try {
+          frontend.reset(new Frontend(block.sample_rate));
+        } catch (const std::exception &e) {
+          std::cerr << "[OHFD] frontend: " << e.what() << "\n";
+          active_dial = 0.0;
+          active_rate = 0.0;
+          continue;
+        }
+        active_dial = block.dial_hz;
+        active_rate = block.sample_rate;
+        if (!start_decoder(active_dial)) {
+          active_dial = 0.0;
+          continue;
+        }
+      }
+      if (!frontend) continue;
+      const auto baseband = frontend->process(block.iq.data(), block.iq.size() / 2);
+      if (decoder_fd_ >= 0 && !baseband.empty()) {
+        const char *ptr = reinterpret_cast<const char *>(baseband.data());
+        size_t remaining = baseband.size() * sizeof(float);
+        while (remaining > 0) {
+          const ssize_t n = ::write(decoder_fd_, ptr, remaining);
+          if (n > 0) {
+            ptr += n;
+            remaining -= static_cast<size_t>(n);
+          } else if (n < 0 && errno == EINTR) {
+            continue;
+          } else {
+            stop_decoder();
+            frontend.reset();
+            active_dial = 0.0;
+            active_rate = 0.0;
+            break;
+          }
+        }
+      }
+    }
+    stop_decoder();
+  }
+
+  std::string binary_, callsign_, grid_;
+  bool directory_;
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::deque<Block> queue_;
+  bool stopping_ = false;
+  bool gap_ = false;
+  std::thread thread_;
+  int decoder_fd_ = -1;
+  pid_t decoder_pid_ = -1;
+  std::atomic<uint64_t> dropped_{0};
+};
+
+}  // namespace skim_ohfd
