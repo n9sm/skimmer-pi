@@ -4,7 +4,7 @@
 
 
 <p align="center">
-<img width="290" height="197" alt="Badge Skimmer Pi_ Radio SDR Neon" src="https://github.com/user-attachments/assets/5362a1d1-d35d-4159-92ed-649e492e5ca8" />
+<img width="435" height="296" alt="Badge Skimmer Pi_ Radio SDR Neon" src="https://github.com/user-attachments/assets/5362a1d1-d35d-4159-92ed-649e492e5ca8" />
 </p>
 
 A Linux CW/RTTY (and OHFD) skimmer with a **direct SoapySDR receiver**, a local Telnet
