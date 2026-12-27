@@ -39,7 +39,7 @@ The original project and its author remain credited; see
   not confirmed QSOs.
 - **System diagnostics:** CPU, memory, temperature, disk usage, system and
   process uptime, IQ overflow and dropped-IQ-block counters.
-- **OHFD receive-side reporting:** optional OHFD decoder integration with independent opt-in reporting to ohfd.org and PSKReporter.
+- **OHFD receive-side decoding:** optional `ohfd-decode` integration using the same SDR IQ stream as CW/RTTY, with independent opt-in reporting to the OHFD directory (`ohfd.org`) and PSKReporter.
 - **Propagation panel:** solar flux, sunspots, A-index, K-index and X-ray
   information from an external feed (Internet access required).
 
@@ -147,6 +147,64 @@ omit `--hop-file`. For RTTY, use `--mode rtty` and the RTTY hop plan:
 
 See [`docs/HEADLESS-SOAPYSDR.md`](docs/HEADLESS-SOAPYSDR.md) for all command
 line options, hop-plan format, logging and operational details.
+
+### Optional OHFD decoder and spot reporting
+
+OHFD support is an optional side-channel. Skimmer Pi forwards a filtered
+800 Hz CF32 stream from the **same SoapySDR receiver** to an external
+`ohfd-decode` executable. It does not open a second SDR, replace the CW/RTTY
+decoder, or alter the CW/RTTY band-hop plan.
+
+Install/build a compatible `ohfd-decode` separately and make it available in
+`PATH`, or provide its absolute path with `--ohfd-binary`. The current
+integration expects an `ohfd-decode` build that supports the options used by
+the bridge; in particular, PSKReporter forwarding requires support for
+`--pskreporter`.
+
+Example enabling OHFD decoding and both online reporting destinations:
+
+```bash
+./build/skimmer-soapy \
+  --device "driver=sdrplay" \
+  --freq 14085000 \
+  --rate 192000 \
+  --mode cw \
+  --call IZ3NVR \
+  --port 7300 \
+  --http-port 8080 \
+  --min-confidence 0.85 \
+  --hop-file examples/hops-cw-eu.txt \
+  --ohfd \
+  --ohfd-grid JN65EP \
+  --ohfd-directory \
+  --ohfd-pskreporter
+```
+
+Replace the callsign and Maidenhead locator with your own station details.
+The two reporting destinations are independent and **opt-in**:
+
+- `--ohfd-directory` enables reporting to the public OHFD directory at
+  [ohfd.org](https://ohfd.org).
+- `--ohfd-pskreporter` enables OHFD spot forwarding to PSKReporter using
+  IPFIX/UDP (`report.pskreporter.info:4739`). The decoder reports the OHFD
+  tier as `OHFD30`, `OHFD60` or `OHFD120`.
+
+You can enable either destination alone, both together, or neither. Merely
+specifying `--ohfd` enables decoding; it does not publish spots online.
+PSKReporter requires a valid station callsign (`--call`), a receiver locator
+(`--ohfd-grid`) and a compatible `ohfd-decode` binary. Older decoder builds
+that do not recognize `--pskreporter` will fail to start with that option.
+
+The OHFD USB dial defaults to the current SDR centre frequency. Use
+`--ohfd-dial HZ` to select a separate fixed USB dial; the OHFD signal
+sub-band is internally offset by +2600 Hz. The selected OHFD channel must
+remain inside the instantaneous SDR bandwidth. On retunes, the OHFD decoder
+is restarted so samples from different RF centres are not combined. A single
+receiver cannot monitor distant bands simultaneously, and short CW hop dwells
+may be insufficient for longer OHFD beacon tiers.
+
+See [`docs/OHFD-SHARED-RECEIVER.md`](docs/OHFD-SHARED-RECEIVER.md) for
+frequency planning, decoder requirements, logging and coexistence details.
 
 ## Dashboard and data
 
