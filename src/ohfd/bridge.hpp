@@ -133,9 +133,11 @@ class Frontend {
 
 class Bridge {
  public:
-  Bridge(std::string binary, std::string callsign, std::string grid, bool directory)
+  Bridge(std::string binary, std::string callsign, std::string grid,
+         std::string output_path, bool directory)
       : binary_(std::move(binary)), callsign_(std::move(callsign)),
-        grid_(std::move(grid)), directory_(directory) {}
+        grid_(std::move(grid)), output_path_(std::move(output_path)),
+        directory_(directory) {}
 
   ~Bridge() { stop(); }
   Bridge(const Bridge &) = delete;
@@ -235,8 +237,10 @@ class Bridge {
     posix_spawn_file_actions_t actions;
     ::posix_spawn_file_actions_init(&actions);
     ::posix_spawn_file_actions_adddup2(&actions, pipefd[0], STDIN_FILENO);
-    // Decoder JSONL is intentionally not mixed into the skimmer console output.
-    ::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    // Keep the decoder's JSONL output separate from the skimmer console.
+    const char *output = output_path_.empty() ? "/dev/null" : output_path_.c_str();
+    const int output_flags = output_path_.empty() ? O_WRONLY : (O_WRONLY | O_CREAT | O_APPEND);
+    ::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, output, output_flags, 0644);
     ::posix_spawn_file_actions_addclose(&actions, pipefd[0]);
     ::posix_spawn_file_actions_addclose(&actions, pipefd[1]);
     const int rc = ::posix_spawnp(&decoder_pid_, argv[0], &actions, nullptr,
@@ -369,7 +373,7 @@ class Bridge {
     stop_decoder();
   }
 
-  std::string binary_, callsign_, grid_;
+  std::string binary_, callsign_, grid_, output_path_;
   bool directory_;
   std::mutex mutex_;
   std::condition_variable cv_;
