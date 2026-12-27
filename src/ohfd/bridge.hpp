@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cmath>
+#include <cstdint>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -42,10 +43,11 @@ class FirDecimator {
     double sum = 0.0;
     for (unsigned i = 0; i < taps; ++i) {
       const int k = static_cast<int>(i) - mid;
+      constexpr double pi = 3.14159265358979323846;
       const double sinc = (k == 0) ? 2.0 * fc :
-          std::sin(2.0 * M_PI * fc * k) / (M_PI * k);
-      const double w = 0.42 - 0.5 * std::cos(2.0 * M_PI * i / (taps - 1)) +
-                       0.08 * std::cos(4.0 * M_PI * i / (taps - 1));
+          std::sin(2.0 * pi * fc * k) / (pi * k);
+      const double w = 0.42 - 0.5 * std::cos(2.0 * pi * i / (taps - 1)) +
+                       0.08 * std::cos(4.0 * pi * i / (taps - 1));
       coeff_[i] = static_cast<float>(sinc * w);
       sum += coeff_[i];
     }
