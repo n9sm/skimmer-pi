@@ -12,7 +12,8 @@ not change the CW/RTTY pipeline.
   192, 384 or 768 kS/s.
 - The OHFD USB dial frequency must be inside the instantaneous IQ passband.
 - Supply the receiver Maidenhead locator with `--ohfd-grid` if you want the
-  decoder to include it in reports.
+  decoder to include it in reports. Use `--ohfd-log FILE` to retain decoded
+  JSONL records locally; without it, decoder stdout is discarded.
 
 ## Enable OHFD
 
@@ -23,7 +24,7 @@ For a fixed 20 m OHFD dial, with the SDR centred on that same dial:
   --device "driver=sdrplay" \
   --freq 14085000 --rate 192000 \
   --mode cw --call IZ3NVR \
-  --ohfd --ohfd-grid JN65EP
+  --ohfd --ohfd-grid JN65EP --ohfd-log /home/pi/ohfd.jsonl
 ```
 
 OHFD's signal sub-band is centred 2600 Hz above the USB dial. The bridge
