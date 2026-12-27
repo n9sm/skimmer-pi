@@ -1179,7 +1179,7 @@ int main(int argc, char **argv) {
                                        opt.ohfd_grid, opt.ohfd_log,
                                        opt.ohfd_directory));
       ohfd->start();
-      std::cout << "OHFD side-channel: enabled (shared SDR IQ, 800 Hz CF32)\\n";
+      std::cout << "OHFD side-channel: enabled (shared SDR IQ, 800 Hz CF32)\n";
     }
 
     GError *gerr = nullptr;
