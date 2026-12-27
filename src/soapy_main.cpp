@@ -189,6 +189,7 @@ void usage(const char *argv0) {
       << "  --ohfd            Enable parallel OHFD decoder\n"
       << "  --ohfd-binary PATH  ohfd-decode executable (default: PATH lookup)\n"
       << "  --ohfd-grid GRID    Receiver Maidenhead locator\n"
+      << "  --ohfd-log FILE     Append OHFD decoder JSONL records to FILE\n"
       << "  --ohfd-dial HZ      OHFD USB dial; default follows SDR centre/hops\n"
       << "  --ohfd-directory   Opt in to reporting at https://ohfd.org\n"
       << "  --list            List SoapySDR devices and exit\n"
