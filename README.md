@@ -2,6 +2,12 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/n9sm/skimmer-pi/actions/workflows/build.yml/badge.svg)](https://github.com/n9sm/skimmer-pi/actions)   
 
+
+<p align="center">
+<img width="280" height="187" alt="Badge Skimmer Pi_ Radio SDR Neon" src="https://github.com/user-attachments/assets/5362a1d1-d35d-4159-92ed-649e492e5ca8" />
+</p>
+
+
 <p align="center">
 <img width="280" height="187" alt="Badge Skimmer Pi_ Radio SDR Neon" src="https://github.com/user-attachments/assets/e957ee99-911f-437f-b33d-0d2b0583b684" />
 </p>
