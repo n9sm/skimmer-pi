@@ -1,8 +1,8 @@
 #pragma once
 
 // Optional OHFD side-channel for skimmer-soapy.
-// Consumes the existing CF32 stream; it never opens or retunes the SDR.
-// The OHFD decoder receives 800 Hz complex baseband on stdin.
+// It consumes the existing SoapySDR CF32 stream and never opens or retunes the SDR.
+// Output to ohfd-decode is interleaved little-endian CF32 at 800 complex samples/s.
 
 #include <algorithm>
 #include <atomic>
@@ -13,19 +13,20 @@
 #include <cstring>
 #include <deque>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
-#include <memory>
-#include <stdexcept>
 
+#include <signal.h>
+#include <spawn.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <signal.h>
-#include <spawn.h>
 
 extern char **environ;
 
@@ -55,6 +56,7 @@ class FirDecimator {
     pos_ = (pos_ + 1) % delay_.size();
     phase_ = (phase_ + 1) % factor_;
     if (phase_ != 0) return false;
+
     double rr = 0.0, ii = 0.0;
     size_t p = pos_;
     for (size_t i = 0; i < coeff_.size(); ++i) {
@@ -82,17 +84,17 @@ class Frontend {
         stage1_(static_cast<unsigned>(std::llround(input_rate / 8000.0)),
                 input_rate, 1450.0, 513),
         stage2_(10, 8000.0, 260.0, 201) {
-    if (std::fabs(input_rate / 8000.0 -
-                  std::round(input_rate / 8000.0)) > 1e-6)
-      throw std::runtime_error("OHFD frontend requires an IQ rate divisible by 8000 Hz");
+    if (std::fabs(input_rate / 8000.0 - std::round(input_rate / 8000.0)) > 1e-6)
+      throw std::runtime_error("OHFD frontend requires IQ rate divisible by 8000 Hz");
   }
 
   std::vector<float> process(const float *iq, size_t frames) {
     std::vector<float> out;
     out.reserve((frames / 240 + 2) * 2);
     constexpr double two_pi = 6.2831853071795864769;
-    constexpr double offset = 2600.0;
-    const double step = -two_pi * offset / input_rate_;
+    constexpr double offset_hz = 2600.0;
+    const double step = -two_pi * offset_hz / input_rate_;
+
     for (size_t i = 0; i < frames; ++i) {
       const double c = std::cos(phase_);
       const double s = std::sin(phase_);
@@ -100,6 +102,7 @@ class Frontend {
       const float im = static_cast<float>(iq[2 * i] * s + iq[2 * i + 1] * c);
       phase_ += step;
       if (phase_ < -two_pi || phase_ > two_pi) phase_ = std::remainder(phase_, two_pi);
+
       float r1 = 0.0f, i1 = 0.0f;
       if (!stage1_.push(re, im, r1, i1)) continue;
       float r2 = 0.0f, i2 = 0.0f;
@@ -119,8 +122,7 @@ class Frontend {
 
 class Bridge {
  public:
-  Bridge(std::string binary, std::string callsign, std::string grid,
-         bool directory)
+  Bridge(std::string binary, std::string callsign, std::string grid, bool directory)
       : binary_(std::move(binary)), callsign_(std::move(callsign)),
         grid_(std::move(grid)), directory_(directory) {}
 
@@ -129,6 +131,7 @@ class Bridge {
   Bridge &operator=(const Bridge &) = delete;
 
   void start() {
+    // A closed child stdin must not deliver SIGPIPE to the receiver process.
     ::signal(SIGPIPE, SIG_IGN);
     std::lock_guard<std::mutex> lock(mutex_);
     if (thread_.joinable()) return;
@@ -137,19 +140,27 @@ class Bridge {
   }
 
   void feed(const float *iq, size_t frames, double dial_hz, double sample_rate) {
-    Block b;
-    b.dial_hz = dial_hz;
-    b.sample_rate = sample_rate;
-    b.iq.assign(iq, iq + frames * 2);
+    if (!iq || frames == 0) return;
+    Block block;
+    block.dial_hz = dial_hz;
+    block.sample_rate = sample_rate;
+    block.iq.assign(iq, iq + frames * 2);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (stopping_) return;
+      if ((last_dial_hz_ > 0.0 && std::fabs(last_dial_hz_ - dial_hz) > 0.5) ||
+          (last_sample_rate_ > 0.0 && std::fabs(last_sample_rate_ - sample_rate) > 0.5)) {
+        queue_.clear();
+        gap_ = true;
+      }
+      last_dial_hz_ = dial_hz;
+      last_sample_rate_ = sample_rate;
       if (queue_.size() >= 32) {
         queue_.clear();
         gap_ = true;
         dropped_.fetch_add(1, std::memory_order_relaxed);
       }
-      queue_.push_back(std::move(b));
+      queue_.push_back(std::move(block));
     }
     cv_.notify_one();
   }
@@ -163,7 +174,6 @@ class Bridge {
     }
     cv_.notify_all();
     thread_.join();
-    stop_decoder();
   }
 
   uint64_t dropped_blocks() const {
@@ -171,22 +181,27 @@ class Bridge {
   }
 
  private:
-  struct Block { std::vector<float> iq; double dial_hz = 0.0; double sample_rate = 192000.0; };
+  struct Block {
+    std::vector<float> iq;
+    double dial_hz = 0.0;
+    double sample_rate = 0.0;
+  };
 
   static std::string frequency_arg(double hz) {
-    std::ostringstream s;
-    s.setf(std::ios::fixed);
-    s.precision(0);
-    s << hz;
-    return s.str();
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out.precision(0);
+    out << hz;
+    return out.str();
   }
 
   bool start_decoder(double dial_hz) {
-    int p[2];
-    if (::pipe(p) != 0) {
+    int pipefd[2];
+    if (::pipe(pipefd) != 0) {
       std::cerr << "[OHFD] pipe failed: " << std::strerror(errno) << "\\n";
       return false;
     }
+
     std::vector<std::string> args{
       binary_, "--rate", "800", "--format", "cf32",
       "--dial", frequency_arg(dial_hz), "--rx-call", callsign_
@@ -199,31 +214,31 @@ class Bridge {
       args.push_back("--directory-url");
       args.push_back("https://ohfd.org");
     }
+
     std::vector<char *> argv;
     for (auto &arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
 
     posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, p[0], STDIN_FILENO);
-    posix_spawn_file_actions_addclose(&actions, p[0]);
-    posix_spawn_file_actions_addclose(&actions, p[1]);
+    ::posix_spawn_file_actions_init(&actions);
+    ::posix_spawn_file_actions_adddup2(&actions, pipefd[0], STDIN_FILENO);
+    ::posix_spawn_file_actions_addclose(&actions, pipefd[0]);
+    ::posix_spawn_file_actions_addclose(&actions, pipefd[1]);
     const int rc = ::posix_spawnp(&decoder_pid_, argv[0], &actions, nullptr,
                                   argv.data(), environ);
-    posix_spawn_file_actions_destroy(&actions);
-    ::close(p[0]);
+    ::posix_spawn_file_actions_destroy(&actions);
+    ::close(pipefd[0]);
+
     if (rc != 0) {
-      ::close(p[1]);
+      ::close(pipefd[1]);
       decoder_pid_ = -1;
-      std::cerr << "[OHFD] cannot start " << binary_ << ": "
-                << std::strerror(rc) << "\\n";
+      std::cerr << "[OHFD] cannot start " << binary_ << ": " << std::strerror(rc) << "\\n";
       return false;
     }
-    decoder_fd_ = p[1];
+    decoder_fd_ = pipefd[1];
     std::cerr << "[OHFD] decoder started at dial " << frequency_arg(dial_hz) << " Hz\\n";
     return true;
   }
-
 
   void stop_decoder() {
     if (decoder_fd_ >= 0) {
@@ -250,6 +265,7 @@ class Bridge {
     std::unique_ptr<Frontend> frontend;
     double active_dial = 0.0;
     double active_rate = 0.0;
+
     while (true) {
       Block block;
       bool reset = false;
@@ -266,6 +282,7 @@ class Bridge {
           queue_.pop_front();
         }
       }
+
       if (reset) {
         stop_decoder();
         frontend.reset();
@@ -274,13 +291,14 @@ class Bridge {
         continue;
       }
       if (block.iq.empty()) continue;
+
       if (std::fabs(block.dial_hz - active_dial) > 0.5 ||
           std::fabs(block.sample_rate - active_rate) > 0.5) {
         stop_decoder();
         try {
           frontend.reset(new Frontend(block.sample_rate));
         } catch (const std::exception &e) {
-          std::cerr << "[OHFD] frontend: " << e.what() << "\n";
+          std::cerr << "[OHFD] frontend: " << e.what() << "\\n";
           active_dial = 0.0;
           active_rate = 0.0;
           continue;
@@ -292,6 +310,7 @@ class Bridge {
           continue;
         }
       }
+
       if (!frontend) continue;
       const auto baseband = frontend->process(block.iq.data(), block.iq.size() / 2);
       if (decoder_fd_ >= 0 && !baseband.empty()) {
@@ -324,6 +343,8 @@ class Bridge {
   std::deque<Block> queue_;
   bool stopping_ = false;
   bool gap_ = false;
+  double last_dial_hz_ = 0.0;
+  double last_sample_rate_ = 0.0;
   std::thread thread_;
   int decoder_fd_ = -1;
   pid_t decoder_pid_ = -1;
