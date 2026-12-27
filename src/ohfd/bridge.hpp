@@ -317,24 +317,27 @@ class Bridge {
           const double offset_hz = block.dial_hz + 2600.0 - block.center_hz;
           if (std::fabs(offset_hz) + 1500.0 >= block.sample_rate / 2.0) {
             std::cerr << "[OHFD] target channel is outside current IQ passband\\n";
-            active_dial = 0.0;
-            active_rate = 0.0;
-            active_center = 0.0;
+            active_dial = block.dial_hz;
+            active_rate = block.sample_rate;
+            active_center = block.center_hz;
+            frontend.reset();
             continue;
           }
           frontend.reset(new Frontend(block.sample_rate, offset_hz));
         } catch (const std::exception &e) {
           std::cerr << "[OHFD] frontend: " << e.what() << "\\n";
-          active_dial = 0.0;
-          active_rate = 0.0;
-          active_center = 0.0;
+          active_dial = block.dial_hz;
+          active_rate = block.sample_rate;
+          active_center = block.center_hz;
+          frontend.reset();
           continue;
         }
         active_dial = block.dial_hz;
         active_rate = block.sample_rate;
         active_center = block.center_hz;
         if (!start_decoder(active_dial)) {
-          active_dial = 0.0;
+          // Do not retry/spam on every IQ block; a retune will re-arm startup.
+          frontend.reset();
           continue;
         }
       }
@@ -354,9 +357,10 @@ class Bridge {
           } else {
             stop_decoder();
             frontend.reset();
-            active_dial = 0.0;
-            active_rate = 0.0;
-            active_center = 0.0;
+            active_dial = block.dial_hz;
+            active_rate = block.sample_rate;
+            active_center = block.center_hz;
+            frontend.reset();
             break;
           }
         }
